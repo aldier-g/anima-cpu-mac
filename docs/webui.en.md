@@ -77,6 +77,8 @@ Measured on 2026-12-28 on an AMD Ryzen AI MAX+ 395 (16 cores) with 128 GB of mem
 |---|---|
 | 512×512, 4 steps | `sd-cli` 6.35 s → WebUI **5.36 s** |
 | 832×1216 in two stages (4 + 1 steps) | `sd-cli` 12.95 s → WebUI **11.94 s** |
+| With the fast engine, 512×512 | standard 3.90 s → fast **2.20 s** |
+| With the fast engine, 832×1216 | standard 9.92 s → fast **5.25 s** |
 | What having the page open costs (832×1216) | nothing (11.87 s with it, 11.81 s without) |
 | CPU when idle (of one core) | page in view: server 0.12%, browser 0.25%; no page: 0.00% |
 | Memory of the server | about 31 MB (about 60 MB with 10,000 pictures) |
@@ -84,8 +86,9 @@ Measured on 2026-12-28 on an AMD Ryzen AI MAX+ 395 (16 cores) with 128 GB of mem
 | Scrolling through 10,000 pictures | 60 fps (16.8 ms for the slowest frame) |
 | Reading 10,000 pictures the first time | about 3 s (after that the wall appears in about 0.2 s) |
 
-Drawing times are medians, for the WebUI including previews and saving (512×512 and 832×1216: 3 runs each, alternating; with and without the page: 4 each, alternating). The 10,000 pictures are a test library of small PNGs.
+Drawing times are medians, for the WebUI including previews and saving (512×512 and 832×1216: 3 runs each, alternating; with and without the page: 4 each, alternating). The two lines on the fast engine are from 2026-12-29, 4 runs each after a rest of 8 s (one picture right after the other is a little slower: this computer then reaches its power limit). The 10,000 pictures are a test library of small PNGs.
 
+- On a CPU with AVX-512 VNNI, run `bash ~/anima-cpu/tools/build_fast.sh` once, and the WebUI draws with the fast engine from the next picture on, without a restart. The pictures are the same to the last pixel. “Drawing engine” in the settings goes back to the standard one. See the [README](../README.en.md#the-fast-engine-avx-512).
 - The bundled `sd-server` draws instead of sd-cli: it keeps the model loaded, so the second picture on starts faster. When idle it is stopped and the memory is free again (after 10 minutes where there is plenty of memory, at once where there is little).
 - CPU, memory and temperature are read from a few small files, and only while the page is in view. Slow sensors (SSDs, Wi-Fi) are left alone.
 - Searching and filtering happen in the browser; the server is not asked.

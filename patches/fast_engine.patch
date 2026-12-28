@@ -57,10 +57,10 @@ index 6ec14be..227bfa0 100644
      }
 diff --git a/src/core/cpu/conv_block.cpp b/src/core/cpu/conv_block.cpp
 new file mode 100644
-index 0000000..6db6a53
+index 0000000..a649be7
 --- /dev/null
 +++ b/src/core/cpu/conv_block.cpp
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,197 @@
 +#include "core/cpu/registration.h"
 +
 +#ifndef SD_USE_UPSTREAM_GGML
@@ -72,7 +72,7 @@ index 0000000..6db6a53
 +
 +#include "../../../ggml/src/ggml-cpu/fast/conv-block.h"
 +
-+// Recognizes the convolutions of a decoder, together with what surrounds them, and has the CPU backend compute each as
++// Recognizes the convolutions of an autoencoder, together with what surrounds them, and has the CPU backend compute each as
 +// one operation (see ggml/src/ggml-cpu/fast/conv-block.h). Anything that looks different is left as it is.
 +namespace sd_cpu {
 +    namespace {
@@ -142,8 +142,9 @@ index 0000000..6db6a53
 +                    args.x = t->src[1];
 +                }
 +                args.kernel     = t->src[0];
++                args.stride     = t->op_params[0];
 +                const int pad   = static_cast<int>(args.kernel->ne[0] / 2);
-+                const int32_t p[] = {1, 1, pad, pad, 1, 1, 1};
++                const int32_t p[] = {args.stride, args.stride, pad, pad, 1, 1, 1};
 +                if (std::memcmp(p, t->op_params, sizeof(p)) != 0) return 0;
 +
 +                const auto* m = next();
@@ -259,10 +260,10 @@ index 0000000..6db6a53
 +#endif
 diff --git a/src/core/cpu/dit_block.cpp b/src/core/cpu/dit_block.cpp
 new file mode 100644
-index 0000000..53d717f
+index 0000000..4f4b0f9
 --- /dev/null
 +++ b/src/core/cpu/dit_block.cpp
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,291 @@
 +#include "core/cpu/registration.h"
 +#include "core/ggml_extensions.h"
 +
@@ -379,6 +380,32 @@ index 0000000..53d717f
 +                return t && t->type == GGML_TYPE_F32;
 +            }
 +
++            bool rope(const ggml_tensor*& t, const ggml_tensor*& pe, int32_t& interleaved) {
++                t = unreshape(t);
++                if (!t || ggml_ext_op_get(t) != sd_ggml_rope_op() || !sd_ggml_rope_describe(t)) return false;
++                used.push_back(t);
++                std::memcpy(&interleaved, ggml_ext_op_attributes(t), sizeof(interleaved));
++                pe = t->src[1];
++                t  = unreshape(t->src[0]);
++                return true;
++            }
++
++            // keys or values of other pictures, joined in front of t's own: join(first, join(second, ... own))
++            bool references(const ggml_tensor*& t, bool keys) {
++                int n = 0;
++                for (t = unreshape(t); t && t->op == GGML_OP_CONCAT; t = unreshape(t->src[1]), n++) {
++                    if (n == SD_DIT_MAX_REFS || t->op_params[0] != (keys ? 1 : 2)) return false;
++                    used.push_back(t);
++                    const auto* r       = unreshape(t->src[0]);
++                    int32_t interleaved = 0;
++                    if (keys && (!rope(r, args.refs[n].rope, interleaved) || interleaved != args.rope_interleaved)) return false;
++                    if (!r || r->type != GGML_TYPE_F32 || !use(r, GGML_OP_CPY)) return false;  // from F16
++                    (keys ? args.refs[n].k : args.refs[n].v) = r->src[0];
++                }
++                if (keys) args.n_refs = n;
++                return n == args.n_refs;
++            }
++
 +            bool attention(const ggml_tensor* t, const ggml_tensor* m) {
 +                const auto* a = unreshape(t);
 +                if (!use(a, GGML_OP_FLASH_ATTN_EXT) || a->src[3] || a->src[5]) return false;
@@ -389,23 +416,17 @@ index 0000000..53d717f
 +                args.heads      = static_cast<int>(a->src[0]->ne[2]);
 +                if (a->src[0]->ne[3] != 1 || a->src[1]->ne[2] != args.heads || a->src[2]->ne[2] != args.heads) return false;
 +                const ggml_tensor *q = a->src[0], *k = a->src[1], *v = a->src[2], *in = nullptr;
-+                if (!to_f16(k) || !to_f16(v) || !heads_first(v) || !linear(unreshape(v->src[0]), args.v, in)) return false;
++                if (!to_f16(k) || !to_f16(v) || !heads_first(v)) return false;
++                v                 = v->src[0];
++                const bool rotary = rope(q, args.rope, args.rope_interleaved);
++                if (rotary && (!references(k, true) || !references(v, false))) return false;
++                if (!linear(unreshape(v), args.v, in)) return false;
 +                const ggml_tensor* context = in;
-+                const auto* rope           = unreshape(q);
-+                if (rope && ggml_ext_op_get(rope) == sd_ggml_rope_op()) {
-+                    args.kind = SD_DIT_SELF_ATTENTION;
-+                    k         = unreshape(k);
-+                    if (!k || ggml_ext_op_get(k) != sd_ggml_rope_op() || !sd_ggml_rope_describe(rope) || !sd_ggml_rope_describe(k) || rope->src[1] != k->src[1] ||
-+                        std::memcmp(ggml_ext_op_attributes(rope), ggml_ext_op_attributes(k), sizeof(int32_t)) != 0) {
-+                        return false;
-+                    }
-+                    used.push_back(rope);
-+                    used.push_back(k);
-+                    std::memcpy(&args.rope_interleaved, ggml_ext_op_attributes(rope), sizeof(int32_t));
-+                    args.rope = rope->src[1];
-+                    q         = rope->src[0];
-+                    k         = k->src[0];
-+                    if (a->src[4] || context != m) return false;
++                if (rotary) {
++                    args.kind              = SD_DIT_SELF_ATTENTION;
++                    const ggml_tensor* pe  = nullptr;
++                    int32_t interleaved    = 0;
++                    if (!rope(k, pe, interleaved) || pe != args.rope || interleaved != args.rope_interleaved || a->src[4] || context != m) return false;
 +                } else {
 +                    args.kind    = SD_DIT_CROSS_ATTENTION;
 +                    args.context = context;
@@ -497,14 +518,21 @@ index 0000000..53d717f
 +        ggml_status block_execute(const ggml_ext_execution_context* context, ggml_tensor* const*, int, void* state, void*) {
 +            sd_dit_args a = *static_cast<const sd_dit_args*>(state);
 +            // views may not have been given their address: work it out from the tensors they look into
-+            ggml_tensor copies[3];
-+            int n = 0;
-+            for (const ggml_tensor** t : {&a.scale, &a.shift, &a.gate}) {
-+                if ((*t)->view_src) {
-+                    copies[n]      = **t;
-+                    copies[n].data = static_cast<char*>((*t)->view_src->data) + (*t)->view_offs;
-+                    *t             = &copies[n++];
++            ggml_tensor copies[3 + 2 * SD_DIT_MAX_REFS];
++            int n           = 0;
++            const auto find = [&](const ggml_tensor*& t) {
++                if (t->view_src) {
++                    copies[n]      = *t;
++                    copies[n].data = static_cast<char*>(t->view_src->data) + t->view_offs;
++                    t              = &copies[n++];
 +                }
++            };
++            find(a.scale);
++            find(a.shift);
++            find(a.gate);
++            for (int r = 0; r < a.n_refs; r++) {
++                find(a.refs[r].k);
++                find(a.refs[r].v);
 +            }
 +            return api->run(context->backend, &a, ggml_backend_buffer_get_base(context->workspace));
 +        }
@@ -1106,6 +1134,28 @@ index be40bd9..b4c9caf 100644
                                            sd::metadata::embed_png_metadata(bytes, metadata, parameters);
          if (!ok)
              throw std::runtime_error("cannot encode image or generation metadata");
+diff --git a/src/model/diffusion/anima.hpp b/src/model/diffusion/anima.hpp
+index 1a4a6f1..cf77b0a 100644
+--- a/src/model/diffusion/anima.hpp
++++ b/src/model/diffusion/anima.hpp
+@@ -1092,7 +1092,7 @@ namespace Anima {
+             }
+             auto& adapter = *snapref_adapter_;
+             if (!snapref_tgt_.loaded() || snapref_tgt_type_ != tgt_type) {
+-                if (!snapref_tgt_.load(adapter, "tgt", int(config.num_layers), tgt_type, -1)) {
++                if (!snapref_tgt_.load(adapter, "tgt", int(config.num_layers), tgt_type, -1, n_threads)) {
+                     return {};
+                 }
+                 snapref_tgt_type_ = tgt_type;
+@@ -1155,7 +1155,7 @@ namespace Anima {
+                 const int64_t t0 = ggml_time_ms();
+                 SnapRefStreamWeights ref_lora;
+                 const int row = adapter.mode_row(sp.mode);
+-                if (!ref_lora.load(adapter, "ref", int(config.num_layers), snapref_lora_type(sp.ref_lora_type), row)) {
++                if (!ref_lora.load(adapter, "ref", int(config.num_layers), snapref_lora_type(sp.ref_lora_type), row, n_threads)) {
+                     return {};
+                 }
+                 LOG_INFO("SnapRef: reference LoRA loaded (%s, %.1f MB)", ggml_type_name(snapref_lora_type(sp.ref_lora_type)), ref_lora.bytes / 1048576.0);
 diff --git a/src/model/diffusion/anima_lowmem.hpp b/src/model/diffusion/anima_lowmem.hpp
 index 0b7ff3d..a371c4b 100644
 --- a/src/model/diffusion/anima_lowmem.hpp
@@ -1139,8 +1189,108 @@ index 0b7ff3d..a371c4b 100644
                       once_bytes / 1048576.0, total / 1048576.0, n_stream, num_layers);
  #endif
          }
+diff --git a/src/model/diffusion/anima_snapref.hpp b/src/model/diffusion/anima_snapref.hpp
+index 3c31ab8..14a6b87 100644
+--- a/src/model/diffusion/anima_snapref.hpp
++++ b/src/model/diffusion/anima_snapref.hpp
+@@ -14,6 +14,8 @@
+ // the target tokens attend to [reference K/V ; their own K/V] and the adapter's "tgt" LoRA is on.
+ // This file reads the adapter (anima_ref_kv/1 safetensors) and holds its LoRA matrices.
+ 
++#include <algorithm>
++#include <atomic>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -22,6 +24,7 @@
+ #include <map>
+ #include <memory>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+ #if defined(__linux__)
+@@ -344,7 +347,7 @@ namespace Anima {
+         bool loaded() const { return buffer_ != nullptr; }
+ 
+         // type: GGML_TYPE_F16, GGML_TYPE_BF16, GGML_TYPE_F32 or GGML_TYPE_Q8_0.
+-        bool load(const SnapRefAdapter& adapter, const std::string& stream, int num_blocks, ggml_type type, int mode_row) {
++        bool load(const SnapRefAdapter& adapter, const std::string& stream, int num_blocks, ggml_type type, int mode_row, int n_threads = 1) {
+             release();
+             static const std::vector<std::pair<std::string, SnapRefLora SnapRefBlockLora::*>> targets = {
+                 {"self_attn.q_proj", &SnapRefBlockLora::self_q},
+@@ -415,32 +418,46 @@ namespace Anima {
+                 return false;
+             }
+             bytes = ggml_backend_buffer_get_size(buffer_);
+-            std::vector<float> values;
+-            std::vector<uint8_t> converted;
+-            for (const auto& p : pending) {
+-                if (!adapter.read_f32(p.name, values)) {
+-                    release();
+-                    return false;
+-                }
+-                const int64_t ne0 = p.tensor->ne[0], ne1 = p.tensor->ne[1];
+-                converted.resize(ggml_nbytes(p.tensor));
+-                switch (p.tensor->type) {
+-                    case GGML_TYPE_F32:
+-                        memcpy(converted.data(), values.data(), converted.size());
+-                        break;
+-                    case GGML_TYPE_F16:
+-                        ggml_fp32_to_fp16_row(values.data(), reinterpret_cast<ggml_fp16_t*>(converted.data()), ne0 * ne1);
+-                        break;
+-                    case GGML_TYPE_BF16:
+-                        ggml_fp32_to_bf16_row(values.data(), reinterpret_cast<ggml_bf16_t*>(converted.data()), ne0 * ne1);
+-                        break;
+-                    default:
+-                        ggml_quantize_chunk(p.tensor->type, values.data(), converted.data(), 0, ne1, ne0, nullptr);
+-                        break;
++            std::atomic<size_t> next{0};
++            std::atomic<bool> ok{true};
++            const auto convert = [&] {
++                std::vector<float> values;
++                std::vector<uint8_t> converted;
++                for (size_t i; ok && (i = next++) < pending.size();) {
++                    const auto& p = pending[i];
++                    if (!adapter.read_f32(p.name, values)) {
++                        ok = false;
++                        return;
++                    }
++                    const int64_t ne0 = p.tensor->ne[0], ne1 = p.tensor->ne[1];
++                    converted.resize(ggml_nbytes(p.tensor));
++                    switch (p.tensor->type) {
++                        case GGML_TYPE_F32:
++                            memcpy(converted.data(), values.data(), converted.size());
++                            break;
++                        case GGML_TYPE_F16:
++                            ggml_fp32_to_fp16_row(values.data(), reinterpret_cast<ggml_fp16_t*>(converted.data()), ne0 * ne1);
++                            break;
++                        case GGML_TYPE_BF16:
++                            ggml_fp32_to_bf16_row(values.data(), reinterpret_cast<ggml_bf16_t*>(converted.data()), ne0 * ne1);
++                            break;
++                        default:
++                            ggml_quantize_chunk(p.tensor->type, values.data(), converted.data(), 0, ne1, ne0, nullptr);
++                            break;
++                    }
++                    ggml_backend_tensor_set(p.tensor, converted.data(), 0, converted.size());
+                 }
+-                ggml_backend_tensor_set(p.tensor, converted.data(), 0, converted.size());
++            };
++            std::vector<std::thread> helpers;  // every one of them needs up to 7 MB
++            for (int i = 1; i < std::min(n_threads, 8); i++) helpers.emplace_back(convert);
++            convert();
++            for (auto& t : helpers) t.join();
++            if (!ok) {
++                release();
++                return false;
+             }
+             if (mode_embed) {
++                std::vector<float> values;
+                 std::vector<int64_t> shape;
+                 if (!adapter.read_f32("anima_ref_kv.mode_embed", values, &shape)) {
+                     release();
 diff --git a/src/model/vae/tae.hpp b/src/model/vae/tae.hpp
-index 56405a4..a6b613f 100644
+index 56405a4..123788f 100644
 --- a/src/model/vae/tae.hpp
 +++ b/src/model/vae/tae.hpp
 @@ -3,6 +3,7 @@
@@ -1151,7 +1301,63 @@ index 56405a4..a6b613f 100644
  #include "core/ggml_extend.h"
  #include "core/ggml_runner.h"
  #include "core/rng.hpp"
-@@ -444,7 +445,8 @@ struct TAEBands {
+@@ -221,6 +222,13 @@ public:
+         h = conv->forward(ctx, h);
+         return h;
+     }
++
++    int get_stride() const { return stride; }
++
++    // x: the channels of `stride` frames, joined
++    ggml_tensor* forward_joined(GGMLRunnerContext* ctx, ggml_tensor* x) {
++        return std::dynamic_pointer_cast<UnaryBlock>(blocks["conv"])->forward(ctx, x);
++    }
+ };
+ 
+ class TGrow : public UnaryBlock {
+@@ -407,6 +415,41 @@ public:
+         blocks[std::to_string(index)] = std::shared_ptr<GGMLBlock>(new Conv2d(hidden, z_channels, {3, 3}, {1, 1}, {1, 1}));
+     }
+ 
++    // A picture stands for t_downscale equal frames. As long as they stay equal, which is up to the first MemBlocks, one is
++    // computed. The MemBlocks work frame by frame, so that the zeros before the first one can be left out.
++    ggml_tensor* forward_picture(GGMLRunnerContext* ctx, ggml_tensor* z) {
++        if (patch_size > 1) {
++            z = patchify(ctx, z, patch_size, 1);
++        }
++        auto h = std::dynamic_pointer_cast<Conv2d>(blocks["0"])->forward(ctx, z);
++        std::vector<ggml_tensor*> frames(t_downscale, ggml_relu_inplace(ctx->ggml_ctx, h));
++        int index = 2;
++        for (int i = 0; i < num_layers; i++) {
++            auto pool = std::dynamic_pointer_cast<TPool>(blocks[std::to_string(index++)]);
++            auto conv = std::dynamic_pointer_cast<UnaryBlock>(blocks[std::to_string(index++)]);
++            std::vector<ggml_tensor*> next;
++            for (size_t t = 0; t < frames.size(); t += pool->get_stride()) {
++                if (t > 0 && std::equal(frames.begin() + t, frames.begin() + t + pool->get_stride(), frames.begin() + t - pool->get_stride())) {
++                    next.push_back(next.back());
++                    continue;
++                }
++                std::vector<ggml_tensor*> joined(frames.begin() + t, frames.begin() + t + pool->get_stride());
++                next.push_back(conv->forward(ctx, pool->forward_joined(ctx, ggml_ext_vec_concat(ctx, joined, 2))));
++            }
++            frames = next;
++            for (int j = 0; j < num_blocks; j++) {
++                auto block = std::dynamic_pointer_cast<MemBlock>(blocks[std::to_string(index++)]);
++                for (size_t t = 0; t < frames.size(); t++) {
++                    auto x    = frames[t];
++                    auto past = t ? frames[t - 1] : ggml_ext_zeros(ctx, x->ne[0], x->ne[1], x->ne[2], x->ne[3]);
++                    next[t]   = block->forward(ctx, x, past);
++                }
++                frames = next;
++            }
++        }
++        return std::dynamic_pointer_cast<Conv2d>(blocks[std::to_string(index)])->forward(ctx, ggml_ext_vec_concat(ctx, frames, 3));
++    }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
+         auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["0"]);
+ 
+@@ -444,7 +487,8 @@ struct TAEBands {
      static int64_t budget() {
          static const int64_t bytes = [] {
              const char* e = std::getenv("SD_TAE_BAND_MB");
@@ -1161,7 +1367,7 @@ index 56405a4..a6b613f 100644
          }();
          return bytes;
      }
-@@ -477,8 +479,8 @@ struct TAEBands {
+@@ -477,8 +521,8 @@ struct TAEBands {
              const int64_t y0 = H * i / n, y1 = H * (i + 1) / n;
              const int64_t a = std::max<int64_t>(0, y0 - halo), b = std::min(H, y1 + halo);
              std::vector<ggml_tensor*> part;
@@ -1172,6 +1378,31 @@ index 56405a4..a6b613f 100644
          }
          return ggml_ext_vec_concat(ctx, outs, 1);
      }
+@@ -794,14 +838,18 @@ public:
+         auto encoder = std::dynamic_pointer_cast<TinyVideoEncoder>(blocks["encoder"]);
+ 
+         int64_t num_frames = x->ne[3];
+-        if (num_frames % encoder->t_downscale) {
+-            // pad to multiple of encoder->t_downscale at the end
+-            auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
+-            for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
+-                x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
++        if (num_frames == 1 && sd_ggml_has_conv_block() && sd_backend_is_cpu(ctx->backend)) {
++            x = encoder->forward_picture(ctx, x);
++        } else {
++            if (num_frames % encoder->t_downscale) {
++                // pad to multiple of encoder->t_downscale at the end
++                auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
++                for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
++                    x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
++                }
+             }
++            x = encoder->forward(ctx, x);
+         }
+-        x = encoder->forward(ctx, x);
+         if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_ltxav(version)) {
+             // (W, H, C, T) -> (W, H, T, C)
+             x = ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, x, 0, 1, 3, 2));
 diff --git a/src/model_loader.cpp b/src/model_loader.cpp
 index 8b54ec3..507c879 100644
 --- a/src/model_loader.cpp

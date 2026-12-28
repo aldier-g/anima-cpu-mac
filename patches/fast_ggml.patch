@@ -28,10 +28,10 @@ index 8327c52..8c1184f 100644
      target_compile_definitions(${GGML_CPU_NAME} PRIVATE ${ARCH_DEFINITIONS})
 diff --git a/src/ggml-cpu/fast/conv-block.cpp b/src/ggml-cpu/fast/conv-block.cpp
 new file mode 100644
-index 0000000..105ef0d
+index 0000000..4dbad49
 --- /dev/null
 +++ b/src/ggml-cpu/fast/conv-block.cpp
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,272 @@
 +// See conv-block.h. Compile with -ffp-contract=off: where a multiplication and an addition round together, it is written so.
 +
 +#include "conv-block.h"
@@ -54,10 +54,12 @@ index 0000000..105ef0d
 +constexpr int OCS    = 3;   // output channels at a time
 +constexpr int PX     = 32;  // pixels at a time
 +constexpr int MARGIN = 16;  // values left of a row, so that the middle column of a kernel reads whole cache lines
-+constexpr int ROW    = MARGIN + PX + 16;  // values in a row of a thread's own copy of a piece of the picture
++constexpr int ROW    = MARGIN + PX + 16;  // values in a row of a thread's own copy of a piece of the picture; with stride 2
++                                         // a row is two of these: the pixels in even columns, then those in odd ones
 +
 +// llamafile's kernel keeps 16 sums per result, one for every k mod 16 along the kernel's C * K * K values. These are
-+// computed here for 32 pixels x 3 channels at once, four of the 16 sums at a time, so that all stay in registers.
++// computed here for 32 pixels x 3 channels at once, four of the 16 sums at a time, so that all stay in registers. Zeros
++// fill up the last group of 16.
 +struct sums {
 +    __m512 v[4][OCS][2];  // [k mod 16 of one group][output channel][half of the pixels]
 +};
@@ -82,10 +84,10 @@ index 0000000..105ef0d
 +
 +struct plan {
 +    const sd_conv_args & a;
-+    int64_t W, H, C0, C, OC, N, K, KK;  // C: channels that are not zero; KK: values of the kernel for them
++    int64_t W, H, OW, OH, C0, C, OC, N, K, KK;  // C: channels that are not zero; KK: values of the kernel for them
 +    int64_t groups, oc_tile;            // groups of output channels; as many as fit in the L2 cache with their kernels
 +    int64_t rows, plane, strips, chunks;  // rows a thread takes at a time, with the size of a channel in its copy
-+    int     pad;
++    int     pad, S;
 +    size_t  size = 0;
 +    float *   w   = nullptr;   // the kernels: [group][quarter][KK / 16][4][OCS]
 +    int32_t * off = nullptr;   // where the pixel for a value of the kernel is, from the first one: [quarter][KK / 16][4]
@@ -104,20 +106,25 @@ index 0000000..105ef0d
 +        C  = C0 + (a.more ? a.more->ne[2] : 0);
 +        K  = a.kernel->ne[0];
 +        OC = a.kernel->ne[3];
-+        KK = C * K * K;
++        KK = (C * K * K + 15) / 16 * 16;
++        S       = a.stride;
 +        pad     = (int) (K / 2);
++        OW      = a.out->ne[0];
++        OH      = a.out->ne[1];
 +        groups  = (OC + OCS - 1) / OCS;
 +        oc_tile = std::max<int64_t>(1, std::min<int64_t>(groups, 400 * 1024 / (KK * OCS * 4)));
-+        rows    = std::max<int64_t>(4, std::min<int64_t>(24, 320 * 1024 / (C * ROW * 4) - 2 * pad));
-+        plane   = ROW * (rows + 2 * pad);
-+        strips  = (W + PX - 1) / PX;
-+        chunks  = (H + rows - 1) / rows;
++        rows    = std::max<int64_t>(4, std::min<int64_t>(24, (320 * 1024 / (C * S * ROW * 4) - 2 * pad) / S));
++        plane   = S * ROW * (S * rows + 2 * pad);
++        strips  = (OW + PX - 1) / PX;
++        chunks  = (OH + rows - 1) / rows;
 +        w   = take<float>(mem, groups * KK * OCS);
 +        off = take<int32_t>(mem, KK);
 +        if (mem) {
 +            for (int64_t k = 0; k < KK; k++) {
 +                const int64_t c = k / (K * K), y = k % (K * K) / K, x = k % K;
-+                off[(k % 16 / 4) * (KK / 4) + k / 16 * 4 + k % 4] = (int32_t) (c * plane + y * ROW + x);
++                // with stride 2 the pixels left and right of column 2 i are number i - 1 and i of the odd ones
++                const int64_t at = S == 1 ? y * ROW + x : y * 2 * ROW + (x == 1 ? 0 : ROW - (x == 0));
++                off[(k % 16 / 4) * (KK / 4) + k / 16 * 4 + k % 4] = c < C ? (int32_t) (c * plane + at) : 0;
 +            }
 +        }
 +    }
@@ -129,7 +136,8 @@ index 0000000..105ef0d
 +            const ggml_fp16_t * s = (const ggml_fp16_t *) ((const char *) a.kernel->data + oc * a.kernel->nb[3]);
 +            alignas(64) float t[16];
 +            for (int64_t m = 0; m < KK / 16; m++) {
-+                _mm512_store_ps(t, _mm512_cvtph_ps(_mm256_loadu_si256((const __m256i *) (s + 16 * m))));
++                const int64_t left = C * K * K - 16 * m;
++                _mm512_store_ps(t, _mm512_cvtph_ps(_mm256_maskz_loadu_epi16(left >= 16 ? 0xffff : (__mmask16) ((1u << left) - 1), s + 16 * m)));
 +                for (int k = 0; k < 16; k++) o[((k / 4) * (KK / 16) * 4 + m * 4 + k % 4) * OCS + r] = t[k];
 +            }
 +        }
@@ -159,13 +167,42 @@ index 0000000..105ef0d
 +        }
 +    }
 +
++    // The same for stride 2: rows from 2 y0 - 1 to 2 y1 - 1, and columns from 2 x0 - 1 to 2 (x0 + PX) - 1
++    void copy_piece_2(int64_t n, int64_t x0, int64_t y0, int64_t y1, float * o) const {
++        alignas(64) static const int32_t even[16] = {0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30};
++        alignas(64) static const int32_t odd[16]  = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19, 21, 23, 25, 27, 29, 31};
++        const __m512i i0 = _mm512_load_si512(even), i1 = _mm512_load_si512(odd);
++        const auto    half = [](__m512 v) { return _mm512_cvtph_ps(_mm512_cvtps_ph(v, _MM_FROUND_TO_NEAREST_INT)); };
++        __mmask16     m[4];
++        for (int z = 0; z < 4; z++) {
++            const int64_t left = W - 2 * x0 - 16 * z;
++            m[z] = left >= 16 ? 0xffff : left <= 0 ? 0 : (__mmask16) ((1u << left) - 1);
++        }
++        for (int64_t c = 0; c < C; c++, o += plane) {
++            const ggml_tensor * t = c < C0 ? a.x : a.more;
++            const char * s = (const char *) t->data + n * t->nb[3] + (c < C0 ? c : c - C0) * t->nb[2];
++            float *      d = o + MARGIN;
++            for (int64_t y = 2 * y0 - 1; y < 2 * y1; y++, d += 2 * ROW) {
++                const bool    in = y >= 0 && y < H;
++                const float * r  = (const float *) (s + y * (int64_t) t->nb[1]) + 2 * x0;
++                for (int z = 0; z < 2; z++) {
++                    const __m512 u = in ? _mm512_maskz_loadu_ps(m[2 * z], r + 32 * z) : _mm512_setzero_ps();
++                    const __m512 v = in ? _mm512_maskz_loadu_ps(m[2 * z + 1], r + 32 * z + 16) : _mm512_setzero_ps();
++                    _mm512_storeu_ps(d + 16 * z, half(_mm512_permutex2var_ps(u, i0, v)));
++                    _mm512_storeu_ps(d + ROW + 16 * z, half(_mm512_permutex2var_ps(u, i1, v)));
++                }
++                d[ROW - 1] = in && x0 ? _mm512_cvtss_f32(half(_mm512_set1_ps(r[-1]))) : 0.0f;
++            }
++        }
++    }
++
 +    // 32 pixels of a row x 3 output channels; x: where the kernel starts in the copy
 +    void pixels(const float * x, int64_t n, int64_t g, int64_t y, int64_t x0) const {
 +        const float * q  = w + g * KK * OCS;
 +        const int64_t kq = KK / 4;  // values of a quarter
 +        sums s[4];
 +        for (int k = 0; k < 4; k++) quarter(x, off + k * kq, q + k * kq * OCS, KK / 16, s[k]);
-+        const int cols = (int) std::min<int64_t>(PX, W - x0);
++        const int cols = (int) std::min<int64_t>(PX, OW - x0);
 +        for (int r = 0; r < OCS && g * OCS + r < OC; r++) {
 +            const int64_t oc = g * OCS + r;
 +            const __m512  b  = _mm512_set1_ps(a.bias ? ((const float *) a.bias->data)[oc] : 0.0f);
@@ -192,11 +229,12 @@ index 0000000..105ef0d
 +        bar.wait(nth);
 +        float * piece = (float *) fast::scratch<plan>(sizeof(float) * C * plane + 64);
 +        for (int64_t i; (i = next_task.fetch_add(1, std::memory_order_relaxed)) < N * strips * chunks;) {
-+            const int64_t n = i / (strips * chunks), x0 = i / chunks % strips * PX, y0 = i % chunks * rows, y1 = std::min(H, y0 + rows);
-+            copy_piece(n, x0, y0, y1, piece);
++            const int64_t n = i / (strips * chunks), x0 = i / chunks % strips * PX, y0 = i % chunks * rows, y1 = std::min(OH, y0 + rows);
++            S == 1 ? copy_piece(n, x0, y0, y1, piece) : copy_piece_2(n, x0, y0, y1, piece);
++            const float * start = piece + MARGIN - (S == 1 ? pad : 0);
 +            for (int64_t t = 0; t < groups; t += oc_tile) {
 +                for (int64_t y = y0; y < y1; y++) {
-+                    for (int64_t g = t; g < std::min(groups, t + oc_tile); g++) pixels(piece + (y - y0) * ROW + MARGIN - pad, n, g, y, x0);
++                    for (int64_t g = t; g < std::min(groups, t + oc_tile); g++) pixels(start + (y - y0) * S * S * ROW, n, g, y, x0);
 +                }
 +            }
 +        }
@@ -216,11 +254,15 @@ index 0000000..105ef0d
 +bool supports(const sd_conv_args * a) {
 +    const ggml_tensor * k = a->kernel;
 +    if (!a->x || !a->out || !k || !f32(a->x) || !f32(a->out) || k->type != GGML_TYPE_F16 || !ggml_is_contiguous(k)) return false;
-+    const int64_t C1 = a->more ? a->more->ne[2] : 0, C = a->x->ne[2] + C1, OC = k->ne[3], px = a->x->ne[0] * a->x->ne[1] * a->x->ne[3];
++    const int64_t C1 = a->more ? a->more->ne[2] : 0, C = a->x->ne[2] + C1, OC = k->ne[3], px = a->out->ne[0] * a->out->ne[1] * a->out->ne[3];
 +    if (k->ne[0] != k->ne[1] || (k->ne[0] != 1 && k->ne[0] != 3) || k->ne[2] != C + a->zeros) return false;
-+    // whole groups of 16 values, and the shapes for which ggml takes llamafile's kernel
-+    if (C * k->ne[0] * k->ne[0] % 16 || k->ne[2] * k->ne[0] * k->ne[0] % 16 || px % 4 || OC < 2) return false;
-+    if (a->out->ne[0] != a->x->ne[0] || a->out->ne[1] != a->x->ne[1] || a->out->ne[2] != OC || a->out->ne[3] != a->x->ne[3]) return false;
++    if (a->stride != 1 && (a->stride != 2 || k->ne[0] != 3)) return false;
++    // the shapes for which ggml takes llamafile's kernel
++    if (px % 4 || OC < 2) return false;
++    if (a->out->ne[0] != (a->x->ne[0] + a->stride - 1) / a->stride || a->out->ne[1] != (a->x->ne[1] + a->stride - 1) / a->stride || a->out->ne[2] != OC ||
++        a->out->ne[3] != a->x->ne[3]) {
++        return false;
++    }
 +    if (a->more && (!f32(a->more) || a->more->ne[0] != a->x->ne[0] || a->more->ne[1] != a->x->ne[1] || a->more->ne[3] != a->x->ne[3])) return false;
 +    if (a->bias && (!f32(a->bias) || ggml_nelements(a->bias) != OC || !ggml_is_contiguous(a->bias))) return false;
 +    return !a->skip || (f32(a->skip) && ggml_are_same_shape(a->skip, a->out));
@@ -264,11 +306,11 @@ index 0000000..105ef0d
 +#endif
 diff --git a/src/ggml-cpu/fast/conv-block.h b/src/ggml-cpu/fast/conv-block.h
 new file mode 100644
-index 0000000..81ef18c
+index 0000000..234dd3a
 --- /dev/null
 +++ b/src/ggml-cpu/fast/conv-block.h
-@@ -0,0 +1,45 @@
-+// A 2D convolution of a decoder as one operation: joining the previous frame to the channels, the convolution itself,
+@@ -0,0 +1,46 @@
++// A 2D convolution of an autoencoder as one operation: joining the previous frame to the channels, the convolution itself,
 +// bias, residual connection and ReLU.
 +//
 +// ggml turns every convolution into a matrix (nine copies of the picture for a 3x3 kernel) and multiplies that. Here the
@@ -295,10 +337,11 @@ index 0000000..81ef18c
 +    const struct ggml_tensor * more;   // F32 [W, H, C', N]: further channels, or null
 +    int64_t                    zeros;  // further channels that are all zero
 +    const struct ggml_tensor * kernel;  // F16 [K, K, C + C' + zeros, OC], K = 1 or 3; the picture is padded by K / 2
++    int                        stride;  // 1, or 2 with K = 3
 +    const struct ggml_tensor * bias;   // F32, OC values, or null
 +    const struct ggml_tensor * skip;   // F32 like out: added to the result, or null
 +    bool                       relu;
-+    struct ggml_tensor *       out;    // F32 [W, H, OC, N]; may be x or skip itself
++    struct ggml_tensor *       out;    // F32 [W / stride, H / stride (rounded up), OC, N]; may be x or skip itself
 +};
 +
 +struct sd_conv_block_api {
@@ -315,10 +358,10 @@ index 0000000..81ef18c
 +#endif
 diff --git a/src/ggml-cpu/fast/dit-block.cpp b/src/ggml-cpu/fast/dit-block.cpp
 new file mode 100644
-index 0000000..bf4aadb
+index 0000000..7fc203e
 --- /dev/null
 +++ b/src/ggml-cpu/fast/dit-block.cpp
-@@ -0,0 +1,904 @@
+@@ -0,0 +1,1078 @@
 +// See dit-block.h. Compile with -ffp-contract=off (see kq-kernel.h).
 +
 +#include "dit-block.h"
@@ -330,6 +373,7 @@ index 0000000..bf4aadb
 +
 +#include "../common.h"
 +#include "../ggml-cpu-impl.h"
++#include "../quants.h"
 +#include "../simd-mappings.h"
 +#include "../vec.h"
 +#include "ggml-backend-impl.h"
@@ -398,7 +442,8 @@ index 0000000..bf4aadb
 +//
 +// ggml multiplies these small matrices with llamafile's kernels, which keep 16 sums per result: value k of a row goes to
 +// sum k mod 16 (F32, F16: one fused multiplication and addition each), or for BF16 weights pair k of two values. Then
-+// the 16 are added up in the order of _mm512_reduce_add_ps. The same happens here, for many results at once.
++// the 16 are added up in the order of _mm512_reduce_add_ps. The same happens here, for many results at once. Q8_0 has 8
++// sums, each of the products of four neighbours in every block of 32 values.
 +
 +constexpr int MAX_RANK = 128;
 +
@@ -440,16 +485,66 @@ index 0000000..bf4aadb
 +    }
 +}
 +
++inline float factor(const block_q8_0 & b) { return GGML_CPU_FP16_TO_FP32(b.d); }
++
++// The same for Q8_0: the sums of ranks r and r + 1 (r even) share acc[r]
++void lora_down_q8(const ggml_tensor * down, const float * x, int64_t k0, int64_t n, __m512 * acc) {
++    alignas(64) static const int32_t twice[2][16] = {{0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1}, {2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3}};
++    const __m512i d01 = _mm512_load_si512(twice[0]), d23 = _mm512_load_si512(twice[1]);
++    struct {
++        __m512i   size;  // the values without their signs, for two ranks
++        __mmask64 minus;
++        float     d;
++    } c[8192 / QK8_0];
++    const int  nb = (int) (n / QK8_0);
++    block_q8_0 q[8192 / QK8_0];
++    quantize_row_q8_0(x, q, n);
++    for (int l = 0; l < nb; l++) {
++        const __m512i v = _mm512_broadcast_i64x4(_mm256_loadu_si256((const __m256i *) q[l].qs));
++        c[l].size  = _mm512_abs_epi8(v);
++        c[l].minus = _mm512_movepi8_mask(v);
++        c[l].d     = factor(q[l]);
++    }
++    const auto two = [](const block_q8_0 & a, const block_q8_0 & b) {
++        return _mm512_inserti64x4(_mm512_castsi256_si512(_mm256_loadu_si256((const __m256i *) a.qs)), _mm256_loadu_si256((const __m256i *) b.qs), 1);
++    };
++    const int64_t rank = down->ne[1];
++    for (int64_t r = 0; r < rank; r += 4) {
++        const block_q8_0 * w0 = (const block_q8_0 *) row_of(down, r) + k0 / QK8_0, * w1 = (const block_q8_0 *) row_of(down, r + 1) + k0 / QK8_0,
++                         * w2 = (const block_q8_0 *) row_of(down, r + 2) + k0 / QK8_0, * w3 = (const block_q8_0 *) row_of(down, r + 3) + k0 / QK8_0;
++        __m512 a0 = acc[r], a2 = acc[r + 2];
++        for (int l = 0; l < nb; l++) {
++            const __m128i h = _mm_insert_epi16(_mm_insert_epi16(_mm_insert_epi16(_mm_cvtsi32_si128(w0[l].d), w1[l].d, 1), w2[l].d, 2), w3[l].d, 3);
++            const __m512  d = _mm512_mul_ps(_mm512_castps128_ps512(_mm_cvtph_ps(h)), _mm512_set1_ps(c[l].d));
++            __m512i       v0 = two(w0[l], w1[l]), v2 = two(w2[l], w3[l]);
++            v0 = _mm512_mask_sub_epi8(v0, c[l].minus, _mm512_setzero_si512(), v0);
++            v2 = _mm512_mask_sub_epi8(v2, c[l].minus, _mm512_setzero_si512(), v2);
++            a0 = _mm512_fmadd_ps(_mm512_permutexvar_ps(d01, d), _mm512_cvtepi32_ps(_mm512_dpbusd_epi32(_mm512_setzero_si512(), c[l].size, v0)), a0);
++            a2 = _mm512_fmadd_ps(_mm512_permutexvar_ps(d23, d), _mm512_cvtepi32_ps(_mm512_dpbusd_epi32(_mm512_setzero_si512(), c[l].size, v2)), a2);
++        }
++        acc[r]     = a0;
++        acc[r + 2] = a2;
++    }
++}
++
++inline float sum8(__m256 x) {
++    __m128 y = _mm_add_ps(_mm256_extractf128_ps(x, 1), _mm256_castps256_ps128(x));
++    y = _mm_add_ps(y, _mm_movehl_ps(y, y));
++    return _mm_cvtss_f32(_mm_add_ss(y, _mm_movehdup_ps(y)));
++}
++
 +inline void lora_down_add(const sd_dit_lora & l, const float * x, int64_t k0, int64_t n, __m512 * acc) {
 +    switch (l.down->type) {
-+        case GGML_TYPE_F32: lora_down_rows<GGML_TYPE_F32>(l.down, x, k0, n, acc); break;
-+        case GGML_TYPE_F16: lora_down_rows<GGML_TYPE_F16>(l.down, x, k0, n, acc); break;
-+        default:            lora_down_rows<GGML_TYPE_BF16>(l.down, x, k0, n, acc); break;
++        case GGML_TYPE_Q8_0: lora_down_q8(l.down, x, k0, n, acc); break;
++        case GGML_TYPE_F32:  lora_down_rows<GGML_TYPE_F32>(l.down, x, k0, n, acc); break;
++        case GGML_TYPE_F16:  lora_down_rows<GGML_TYPE_F16>(l.down, x, k0, n, acc); break;
++        default:             lora_down_rows<GGML_TYPE_BF16>(l.down, x, k0, n, acc); break;
 +    }
 +}
 +
 +// The down-projected columns of all LoRAs of a layer: [LoRA][tile][rank][column]; for a BF16 up matrix pairs of ranks
-+// share 32 bits: [LoRA][tile][pair][column]
++// share 32 bits: [LoRA][tile][pair][column]; for a Q8_0 one every 32 ranks become 9 rows: their factor, then four ranks
++// (+128) in 32 bits
 +struct lora_out {
 +    float * data[SD_DIT_MAX_LORA] = {};
 +    float * at(int l, const sd_dit_linear & L, int64_t tile) const { return data[l] + tile * L.lora[l].down->ne[1] * NC; }
@@ -459,8 +554,27 @@ index 0000000..bf4aadb
 +        const int64_t rank = L.lora[l].down->ne[1];
 +        float *       o    = at(l, L, tile) + c;
 +        alignas(64) float v[MAX_RANK];
-+        for (int64_t r = 0; r < rank; r++) v[r] = _mm512_reduce_add_ps(acc[r]);
-+        if (L.lora[l].up->type == GGML_TYPE_BF16) {
++        if (L.lora[l].down->type == GGML_TYPE_Q8_0) {
++            for (int64_t r = 0; r < rank; r += 2) {
++                v[r]     = sum8(_mm512_castps512_ps256(acc[r]));
++                v[r + 1] = sum8(_mm512_extractf32x8_ps(acc[r], 1));
++            }
++        } else {
++            for (int64_t r = 0; r < rank; r++) v[r] = _mm512_reduce_add_ps(acc[r]);
++        }
++        if (L.lora[l].up->type == GGML_TYPE_Q8_0) {
++            block_q8_0 q[MAX_RANK / QK8_0];
++            quantize_row_q8_0(v, q, rank);
++            for (int64_t k = 0; k < rank / QK8_0; k++) {
++                o[k * 9 * NC] = factor(q[k]);
++                for (int g = 0; g < 8; g++) {
++                    uint32_t four;
++                    memcpy(&four, q[k].qs + 4 * g, 4);
++                    four ^= 0x80808080u;
++                    memcpy(o + (k * 9 + g + 1) * NC, &four, 4);
++                }
++            }
++        } else if (L.lora[l].up->type == GGML_TYPE_BF16) {
 +            alignas(64) ggml_bf16_t b[MAX_RANK];
 +            ggml_cpu_fp32_to_bf16(v, b, rank);
 +            for (int64_t r = 0; r < rank; r += 2) memcpy(o + r / 2 * NC, b + r, 4);
@@ -469,6 +583,25 @@ index 0000000..bf4aadb
 +        }
 +    }
 +};
++
++// One row of a Q8_0 up matrix x 16 columns
++inline __m512 lora_up_q8(const block_q8_0 * u, const float * d, int blocks) {
++    const __m512i x80 = _mm512_set1_epi8((char) 0x80);
++    __m512        p[8];
++    for (auto & v : p) v = _mm512_setzero_ps();
++    for (int k = 0; k < blocks; k++, d += 9 * NC) {
++        const __m512 f = _mm512_mul_ps(_mm512_set1_ps(factor(u[k])), _mm512_load_ps(d));
++        for (int g = 0; g < 8; g++) {
++            int32_t four;
++            memcpy(&four, u[k].qs + 4 * g, 4);
++            const __m512i w = _mm512_set1_epi32(four);
++            const __m512i s = _mm512_sub_epi32(_mm512_dpbusd_epi32(_mm512_setzero_si512(), _mm512_load_si512(d + (g + 1) * NC), w), _mm512_dpbusd_epi32(_mm512_setzero_si512(), x80, w));
++            p[g] = _mm512_fmadd_ps(f, _mm512_cvtepi32_ps(s), p[g]);
++        }
++    }
++    for (int g = 0; g < 4; g++) p[g] = _mm512_add_ps(p[g + 4], p[g]);
++    return _mm512_add_ps(_mm512_add_ps(p[0], p[2]), _mm512_add_ps(p[1], p[3]));
++}
 +
 +// F += scale * (up * down) for the rows [r0, r0 + n) and 16 columns of a tile
 +void lora_up_add(const sd_dit_linear & L, const lora_out & D, int64_t tile, int half, int64_t r0, int n, float * F /* rows NC apart */) {
@@ -480,7 +613,12 @@ index 0000000..bf4aadb
 +        alignas(64) float   row[MAX_RANK];
 +        for (int r = 0; r < n; r++) {
 +            const char * u = row_of(a.up, r0 + r);
-+            __m512       p[16];
++            float *      f = F + r * NC;
++            if (a.up->type == GGML_TYPE_Q8_0) {
++                _mm512_store_ps(f, _mm512_add_ps(_mm512_load_ps(f), _mm512_mul_ps(lora_up_q8((const block_q8_0 *) u, d, rank / QK8_0), s)));
++                continue;
++            }
++            __m512 p[16];
 +            for (auto & v : p) v = _mm512_setzero_ps();
 +            if (a.up->type == GGML_TYPE_BF16) {
 +                for (int k = 0; k < rank / 2; k++) {
@@ -497,7 +635,6 @@ index 0000000..bf4aadb
 +            for (int k = 0; k < 8; k++) p[k] = _mm512_add_ps(p[k + 8], p[k]);
 +            for (int k = 0; k < 4; k++) p[k] = _mm512_add_ps(p[k + 4], p[k]);
 +            const __m512 t = _mm512_add_ps(_mm512_add_ps(p[0], p[2]), _mm512_add_ps(p[1], p[3]));
-+            float *      f = F + r * NC;
 +            _mm512_store_ps(f, _mm512_add_ps(_mm512_load_ps(f), _mm512_mul_ps(t, s)));
 +        }
 +    }
@@ -606,6 +743,7 @@ index 0000000..bf4aadb
 +    uint32_t * k;  // [head][key tile][64 pairs along the head][64 keys]
 +    uint32_t * v;  // [head][key tile][32 pairs of keys][128 values]
 +    int64_t    n_q, n_kv;
++    int64_t    first, n_own;  // where the picture's own keys and values start, after those of the references
 +    int        q_tiles() const { return (int) ((n_q + QT - 1) / QT); }
 +    int        kv_tiles() const { return (int) ((n_kv + QT - 1) / QT); }
 +    uint32_t * q_at(int h, int64_t token) const { return q + ((size_t) h * q_tiles() * QT + token) * (DH / 2); }
@@ -614,6 +752,8 @@ index 0000000..bf4aadb
 +    static size_t q_bytes(int heads, int64_t n) { return (size_t) heads * up(n, QT) * (DH / 2) * 4; }
 +    static size_t kv_bytes(int heads, int64_t n) { return (size_t) heads * up(n, QT) * (DH / 2) * 4; }
 +};
++
++inline const float * rope_row(const ggml_tensor * rope, int64_t token) { return (const float *) ((const char *) rope->data + token * rope->nb[3]); }
 +
 +// The columns [c0, c0 + 16) of F (a head's 128 rows) become queries
 +void put_q(float * F, const sd_dit_args & a, const qkv & o, int h, int64_t c0) {
@@ -628,51 +768,101 @@ index 0000000..bf4aadb
 +            memset(q, 0, DH / 2 * 4);
 +            continue;
 +        }
-+        if (a.rope) rotate(t.v[c], (const float *) ((const char *) a.rope->data + (c0 + c) * a.rope->nb[3]), a.rope_interleaved);
++        if (a.rope) rotate(t.v[c], rope_row(a.rope, c0 + c), a.rope_interleaved);
 +        for (int k = 0; k < DH; k += 32) {
 +            _mm512_store_si512(q + k / 2, bf16(_mm512_mul_ps(_mm512_load_ps(t.v[c] + k), s), _mm512_mul_ps(_mm512_load_ps(t.v[c] + k + 16), s)));
 +        }
 +    }
 +}
 +
++inline __mmask16 first_of(int n) { return (__mmask16) ((1u << n) - 1); }
++
++// n (at most 16) rows become the keys from number `at` on. They may start anywhere in a tile and end in the next one;
++// other threads may be writing next to them.
++void store_k(const rows16 & t, int n, const qkv & o, int h, int64_t at) {
++    __m512i b[4][16];
++    for (int c = 0; c < 16; c++) {
++        for (int k = 0; k < 4; k++) {
++            b[k][c] = c < n ? bf16(via_f16(_mm512_load_ps(t.v[c] + 32 * k)), via_f16(_mm512_load_ps(t.v[c] + 32 * k + 16))) : _mm512_setzero_si512();
++        }
++    }
++    const int  here = (int) std::min<int64_t>(n, QT - at % QT);
++    uint32_t * p = o.k_at(h, (int) (at / QT)) + at % QT, * next = here < n ? o.k_at(h, (int) (at / QT) + 1) - here : nullptr;
++    for (int k = 0; k < 4; k++) {
++        transpose16(b[k]);
++        for (int r = 0; r < 16; r++) {
++            const size_t row = (size_t) (16 * k + r) * QT;
++            if (n == 16 && at % 16 == 0) {
++                _mm512_store_si512(p + row, b[k][r]);
++            } else {
++                _mm512_mask_storeu_epi32(p + row, first_of(here), b[k][r]);
++                if (next) _mm512_mask_storeu_epi32(next + row, first_of(n) & ~first_of(here), b[k][r]);
++            }
++        }
++    }
++}
++
++// The same for values, two of which share 32 bits
++void store_v(const rows16 & t, int n, const qkv & o, int h, int64_t at) {
++    alignas(64) static const int16_t inter[32] = {0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31};
++    const __m512i idx = _mm512_load_si512(inter);
++    for (int c = 0; c < n;) {
++        const int64_t i   = at + c;
++        const bool    odd = i % 2, both = !odd && c + 1 < n;
++        const float * v0 = t.v[c], * v1 = t.v[both ? c + 1 : c];
++        uint32_t *    p = o.v_at(h, (int) (i / QT)) + (i % QT) / 2 * DH;
++        for (int d = 0; d < DH; d += 16) {
++            const __m512i x = _mm512_permutexvar_epi16(idx, bf16(via_f16(_mm512_load_ps(v0 + d)), via_f16(_mm512_load_ps(v1 + d))));
++            if (both) _mm512_store_si512(p + d, x);
++            else _mm512_mask_storeu_epi16(p + d, odd ? 0xAAAAAAAA : 0x55555555, x);
++        }
++        c += both ? 2 : 1;
++    }
++}
++
++// The rest of the last tile: scores of keys that do not exist are set to minus infinity, but their values are still read
++void clear_rest(const qkv & o, int h) {
++    static const rows16 zero = {};
++    for (int64_t i = o.n_kv, end = up(o.n_kv, QT); i < end;) {
++        const int n = (int) std::min<int64_t>(16 - i % 16, end - i);
++        store_k(zero, n, o, h, i);
++        store_v(zero, n, o, h, i);
++        i += n;
++    }
++}
++
++// The columns [c0, c0 + 16) of F (a head's 128 rows) become keys
 +void put_k(float * F, const sd_dit_args & a, const qkv & o, int h, int64_t c0) {
-+    if (c0 >= o.n_kv) return;
++    const int n = (int) std::min<int64_t>(16, o.n_own - c0);
 +    rms_norm(F, a.k_eps, (const float *) a.k_norm->data);
 +    rows16 t;
 +    turn(F, t);
-+    __m512i b[4][16];
-+    for (int c = 0; c < 16; c++) {
-+        const bool in = c0 + c < o.n_kv;
-+        if (in && a.rope) rotate(t.v[c], (const float *) ((const char *) a.rope->data + (c0 + c) * a.rope->nb[3]), a.rope_interleaved);
-+        for (int k = 0; k < 4; k++) {
-+            b[k][c] = in ? bf16(via_f16(_mm512_load_ps(t.v[c] + 32 * k)), via_f16(_mm512_load_ps(t.v[c] + 32 * k + 16))) : _mm512_setzero_si512();
-+        }
-+    }
-+    uint32_t * p = o.k_at(h, (int) (c0 / QT)) + c0 % QT;
-+    for (int k = 0; k < 4; k++) {
-+        transpose16(b[k]);
-+        for (int r = 0; r < 16; r++) _mm512_store_si512(p + (16 * k + r) * QT, b[k][r]);
-+    }
-+}
-+
-+// The place of 16 keys that do not exist: their scores are set to minus infinity, but their values are still read
-+void clear_v(const qkv & o, int h, int64_t c0) {
-+    memset(o.v_at(h, (int) (c0 / QT)) + (c0 % QT) / 2 * DH, 0, 8 * DH * 4);
++    if (a.rope) for (int c = 0; c < n; c++) rotate(t.v[c], rope_row(a.rope, c0 + c), a.rope_interleaved);
++    store_k(t, n, o, h, o.first + c0);
 +}
 +
 +void put_v(const float * F, const qkv & o, int h, int64_t c0) {
-+    alignas(64) static const int16_t inter[32] = {0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31};
-+    const __m512i idx = _mm512_load_si512(inter);
 +    rows16 t;
 +    turn(F, t);
-+    uint32_t * p = o.v_at(h, (int) (c0 / QT)) + (c0 % QT) / 2 * DH;
-+    for (int c = 0; c < 16; c += 2, p += DH) {
-+        const bool in0 = c0 + c < o.n_kv, in1 = c0 + c + 1 < o.n_kv;
-+        for (int d = 0; d < DH; d += 16) {
-+            const __m512 v0 = in0 ? via_f16(_mm512_load_ps(t.v[c] + d)) : _mm512_setzero_ps();
-+            const __m512 v1 = in1 ? via_f16(_mm512_load_ps(t.v[c + 1] + d)) : _mm512_setzero_ps();
-+            _mm512_store_si512(p + d, _mm512_permutexvar_epi16(idx, bf16(v0, v1)));
++    store_v(t, (int) std::min<int64_t>(16, o.n_own - c0), o, h, o.first + c0);
++}
++
++// The tokens [c0, c0 + 16) of a reference, which come from number `first` on
++void put_reference(const sd_dit_reference & r, const sd_dit_args & a, const qkv & o, int64_t first, int64_t c0) {
++    const int n = (int) std::min<int64_t>(16, r.rope->ne[3] - c0);
++    rows16    t;
++    for (int h = 0; h < a.heads; h++) {
++        const auto read = [&](const ggml_tensor * kv, int c) {
++            const uint16_t * s = (const uint16_t *) kv->data + ((c0 + c) * a.heads + h) * DH;
++            for (int d = 0; d < DH; d += 16) _mm512_store_ps(t.v[c] + d, _mm512_cvtph_ps(_mm256_loadu_si256((const __m256i *) (s + d))));
++        };
++        for (int c = 0; c < n; c++) {
++            read(r.k, c);
++            rotate(t.v[c], rope_row(r.rope, c0 + c), a.rope_interleaved);
 +        }
++        store_k(t, n, o, h, first + c0);
++        for (int c = 0; c < n; c++) read(r.v, c);
++        store_v(t, n, o, h, first + c0);
 +    }
 +}
 +
@@ -832,7 +1022,7 @@ index 0000000..bf4aadb
 +    __m512 * acc = nullptr;       // LoRA of the output layer: the 16 sums of every rank and column, added up step by step
 +    std::atomic<int> * turn = nullptr;  // how many steps have been added
 +
-+    work     w_rows, w_ctx, w_att, w_out;
++    work     w_rows, w_ctx, w_refs, w_att, w_out;
 +    barrier  bar;
 +
 +    template <typename T>
@@ -875,14 +1065,21 @@ index 0000000..bf4aadb
 +            set(w_rows, tiles, nb2, parts_for(tiles, nb2));
 +        } else {
 +            const bool self = a.kind == SD_DIT_SELF_ATTENTION;
-+            s.n_q  = N;
-+            s.n_kv = self ? N : a.context->ne[1];
++            int64_t groups = 0;  // of 16 tokens
++            for (int r = 0; r < a.n_refs; r++) {
++                s.first += a.refs[r].rope->ne[3];
++                groups  += (a.refs[r].rope->ne[3] + 15) / 16;
++            }
++            set(w_refs, 1, groups, 1);
++            s.n_q   = N;
++            s.n_own = self ? N : a.context->ne[1];
++            s.n_kv  = s.first + s.n_own;
 +            s.q    = take<uint32_t>(qkv::q_bytes(a.heads, N) / 4);
 +            s.k    = take<uint32_t>(qkv::kv_bytes(a.heads, s.n_kv) / 4);
 +            s.v    = take<uint32_t>(qkv::kv_bytes(a.heads, s.n_kv) / 4);
 +            act2   = act;  // the projected values are all in s when attention starts
 +            dq     = take_lora(a.q, tiles);
-+            const int c_tiles = self ? tiles : (int) ((s.n_kv + NC - 1) / NC);
++            const int c_tiles = (int) ((s.n_own + NC - 1) / NC);
 +            dk     = take_lora(a.k, c_tiles);
 +            dv     = take_lora(a.v, c_tiles);
 +            set(w_rows, tiles, (self ? 3 : 1) * a.heads, parts_for(tiles, (self ? 3 : 1) * a.heads));
@@ -995,7 +1192,7 @@ index 0000000..bf4aadb
 +        for (int t = t0; t < t1; t++) {
 +            for (int z = 0; z < 2; z++) {
 +                const int64_t c0 = (int64_t) t * NC + 16 * z;
-+                if (c0 >= (which == 0 ? s.n_q : s.n_kv)) break;
++                if (c0 >= (which == 0 ? s.n_q : s.n_own)) break;
 +                float * f = F + (size_t) (t - t0) * DH * NC + 16 * z;
 +                lora_up_add(L, d, t, z, (int64_t) h * DH, DH, f);
 +                if (which == 0) put_q(f, a, s, h, c0);
@@ -1003,8 +1200,16 @@ index 0000000..bf4aadb
 +                else put_v(f, s, h, c0);
 +            }
 +        }
-+        if (which == 2 && (int64_t) t1 * NC >= s.n_kv) {
-+            for (int64_t c0 = up(s.n_kv, 16); c0 < up(s.n_kv, QT); c0 += 16) clear_v(s, h, c0);
++        if (which == 2 && (int64_t) t1 * NC >= s.n_own) clear_rest(s, h);
++    }
++
++    void reference(int64_t step) {
++        int64_t first = 0;
++        for (const sd_dit_reference * r = a.refs;; r++) {
++            const int64_t n = r->rope->ne[3], groups = (n + 15) / 16;
++            if (step < groups) return put_reference(*r, a, s, first, 16 * step);
++            step  -= groups;
++            first += n;
 +        }
 +    }
 +
@@ -1121,7 +1326,8 @@ index 0000000..bf4aadb
 +        if (a.kind == SD_DIT_FEED_FORWARD) {
 +            w_rows.run(ith, nth, [&](int p, int64_t step) { widen(w_rows.begin(p), w_rows.begin(p + 1), step, u, F); });
 +        } else {
-+            if (act_ctx) w_ctx.run(ith, nth, [&](int, int64_t step) { project(1 + (int) step / a.heads, (int) step % a.heads, act_ctx, 0, w_ctx.tiles, half_tile_of(s.n_kv), u, F); });
++            if (act_ctx) w_ctx.run(ith, nth, [&](int, int64_t step) { project(1 + (int) step / a.heads, (int) step % a.heads, act_ctx, 0, w_ctx.tiles, half_tile_of(s.n_own), u, F); });
++            w_refs.run(ith, nth, [&](int, int64_t step) { reference(step); });
 +            w_rows.run(ith, nth, [&](int p, int64_t step) { project((int) step / a.heads, (int) step % a.heads, act, w_rows.begin(p), w_rows.begin(p + 1), half, u, F); });
 +            bar.wait(nth);
 +            w_att.run(ith, nth, [&](int, int64_t step) { attention(step); });
@@ -1142,8 +1348,16 @@ index 0000000..bf4aadb
 +}
 +
 +bool lora_matrix(const ggml_tensor * t, int64_t in, int64_t out) {
-+    return t && (t->type == GGML_TYPE_F32 || t->type == GGML_TYPE_F16 || t->type == GGML_TYPE_BF16) && t->ne[0] == in && t->ne[1] == out && t->ne[2] == 1 && t->ne[3] == 1 &&
++    return t && (t->type == GGML_TYPE_F32 || t->type == GGML_TYPE_F16 || t->type == GGML_TYPE_BF16 || (t->type == GGML_TYPE_Q8_0 && !t->extra)) && t->ne[0] == in && t->ne[1] == out && t->ne[2] == 1 && t->ne[3] == 1 &&
 +           ggml_is_contiguous(t);
++}
++
++bool rope_ok(const ggml_tensor * r) {
++    return r && r->type == GGML_TYPE_F32 && r->ne[0] == 2 && r->ne[1] == 2 && r->ne[2] == DH / 2 && r->ne[3] > 0 && ggml_is_contiguous(r);
++}
++
++bool reference_ok(const ggml_tensor * t, int64_t values) {
++    return t && t->type == GGML_TYPE_F16 && ggml_nelements(t) == values && ggml_is_contiguous(t);
 +}
 +
 +bool linear_ok(const sd_dit_linear & L, int64_t in, int64_t out) {
@@ -1182,11 +1396,14 @@ index 0000000..bf4aadb
 +        return false;
 +    }
 +    if (self) {
-+        const ggml_tensor * r = a->rope;
-+        return r && !a->sinks && r->type == GGML_TYPE_F32 && r->ne[0] == 2 && r->ne[1] == 2 && r->ne[2] == DH / 2 && r->ne[3] == N && ggml_is_contiguous(r);
++        for (int r = 0; r < a->n_refs; r++) {
++            const sd_dit_reference & f = a->refs[r];
++            if (!rope_ok(f.rope) || !reference_ok(f.k, D * f.rope->ne[3]) || !reference_ok(f.v, D * f.rope->ne[3])) return false;
++        }
++        return !a->sinks && rope_ok(a->rope) && a->rope->ne[3] == N;
 +    }
 +    // with fewer than 8 rows ggml multiplies in another way, which rounds differently
-+    return !a->rope && rows_of(a->context, C) && a->context->ne[1] >= 8 && C <= 8192 && (!a->sinks || vector_of(a->sinks, a->heads));
++    return !a->rope && !a->n_refs && rows_of(a->context, C) && a->context->ne[1] >= 8 && C <= 8192 && (!a->sinks || vector_of(a->sinks, a->heads));
 +}
 +
 +size_t workspace_size(const sd_dit_args * a) { return plan(*a, nullptr).l.size + 64; }
@@ -1225,10 +1442,10 @@ index 0000000..bf4aadb
 +#endif
 diff --git a/src/ggml-cpu/fast/dit-block.h b/src/ggml-cpu/fast/dit-block.h
 new file mode 100644
-index 0000000..33b87ad
+index 0000000..1765fff
 --- /dev/null
 +++ b/src/ggml-cpu/fast/dit-block.h
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,85 @@
 +// The three parts of an Anima (Cosmos-Predict2) transformer block, each computed as one operation: self-attention,
 +// cross-attention and feed-forward, from the normalization to the addition of the gated result.
 +//
@@ -1252,12 +1469,13 @@ index 0000000..33b87ad
 +
 +#define SD_DIT_BLOCK_API "sd_dit_block_v1"
 +#define SD_DIT_MAX_LORA  8
++#define SD_DIT_MAX_REFS  8
 +
 +enum sd_dit_kind { SD_DIT_SELF_ATTENTION, SD_DIT_CROSS_ATTENTION, SD_DIT_FEED_FORWARD };
 +
 +struct sd_dit_lora {
-+    const struct ggml_tensor * down;  // F32, F16 or BF16 [in, rank]
-+    const struct ggml_tensor * up;    // F32, F16 or BF16 [rank, out]
++    const struct ggml_tensor * down;  // F32, F16, BF16 or Q8_0 [in, rank]
++    const struct ggml_tensor * up;    // F32, F16, BF16 or Q8_0 [rank, out]
 +    float                      scale;
 +};
 +
@@ -1266,6 +1484,13 @@ index 0000000..33b87ad
 +    const struct ggml_tensor * w;  // Q4_K or Q6_K [in, out]
 +    int                        n_lora;
 +    struct sd_dit_lora         lora[SD_DIT_MAX_LORA];
++};
++
++// Keys and values kept from another picture
++struct sd_dit_reference {
++    const struct ggml_tensor * k;     // F16, D values for each of L tokens: after the norm, before the rotary embedding
++    const struct ggml_tensor * v;     // F16, the same shape
++    const struct ggml_tensor * rope;  // F32 [2, 2, D / heads / 2, L]
 +};
 +
 +struct sd_dit_args {
@@ -1285,6 +1510,8 @@ index 0000000..33b87ad
 +    float                      attn_scale;
 +    const struct ggml_tensor * rope;     // self-attention: F32 [2, 2, D / heads / 2, N]
 +    int32_t                    rope_interleaved;  // pairs are neighbours, not the two halves of a head
++    int                        n_refs;            // self-attention: read before its own keys and values, in this order
++    struct sd_dit_reference    refs[SD_DIT_MAX_REFS];
 +    const struct ggml_tensor * context;  // cross-attention: F32 [C, L]
 +    const struct ggml_tensor * sinks;    // cross-attention: F32 [heads] or null
 +
