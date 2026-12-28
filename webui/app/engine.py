@@ -117,7 +117,7 @@ class Engine:
             strength, mode, mp = snapref
             args += ["--snapref", c.snapref.name, "--snapref-strength", str(strength), "--snapref-mode", mode,
                      "--snapref-mp", str(mp)]
-        return tuple(args), tuple(sorted(env.items())), c["nice"]
+        return tuple(args), tuple(sorted(env.items())), c["nice"], str(c.bin)
 
     async def ensure(self, snapref: tuple | None) -> None:
         """Have an engine running with the settings of the next picture."""
@@ -128,11 +128,11 @@ class Engine:
         await self.stop()
         self._set("starting")
         (self.config.refs / "cache").mkdir(parents=True, exist_ok=True)
-        args, env, nice = key
+        args, env, nice, folder = key
         self.lines.clear()
         self.key = key
         self.proc = await asyncio.create_subprocess_exec(
-            str(self.config.bin / "sd-server"), "--listen-ip", self.socket, "--output-dir", str(self.dir),
+            f"{folder}/sd-server", "--listen-ip", self.socket, "--output-dir", str(self.dir),
             "--dgl-dir", str(self.dir), "--no-media-view", "--completed-ttl-seconds", "60", *args,
             cwd=self.config.home, env={**os.environ, **dict(env)}, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, preexec_fn=child_setup(nice))

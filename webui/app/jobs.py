@@ -126,11 +126,18 @@ def expand(text: str, rng: random.Random, folder: Path) -> str:
 
 
 class Speed:
-    """How long pictures take on this computer, learned from the ones already drawn."""
+    """How long pictures take on this computer, learned from the ones already drawn, for each engine on its own."""
 
-    def __init__(self, library: Library):
-        self.library = library
-        self.rates = library.kv("speed", {})
+    def __init__(self, library: Library, config: Config):
+        self.library, self.config = library, config
+        self.known = {"bin-lowmem": library.kv("speed", {}), "bin-fast": library.kv("speed:fast", {})}
+
+    @property
+    def rates(self) -> dict:
+        name = self.config.bin.name
+        if name == "bin-fast" and not self.known[name]:  # nothing measured yet: about half the time of the other one
+            return {k: round(v * 0.55, 4) for k, v in self.known["bin-lowmem"].items()}
+        return self.known[name]
 
     @staticmethod
     def kind(p: dict) -> str:
@@ -159,9 +166,11 @@ class Speed:
             * p["width"] * p["height"] / 1e6
 
     def learn(self, name: str, seconds: float) -> None:
-        old = self.rates.get(name)
-        self.rates[name] = round(seconds if old is None else old * 0.6 + seconds * 0.4, 4)
-        self.library.set_kv("speed", self.rates)
+        engine = self.config.bin.name
+        rates = self.known[engine]
+        old = rates.get(name)
+        rates[name] = round(seconds if old is None else old * 0.6 + seconds * 0.4, 4)
+        self.library.set_kv("speed:fast" if engine == "bin-fast" else "speed", rates)
 
 
 class Job:
@@ -186,7 +195,7 @@ class Queue:
     def __init__(self, config: Config, engine: Engine, library: Library, loras: Loras, thumbs: Thumbs, publish):
         self.config, self.engine, self.library, self.loras, self.thumbs = config, engine, library, loras, thumbs
         self.publish = publish
-        self.speed = Speed(library)
+        self.speed = Speed(library, config)
         self.waiting: deque[Job] = deque()
         self.current: Job | None = None
         self.paused = False
@@ -460,7 +469,7 @@ fn main() {{
         snapref = (p["ref_strength"], p["ref_mode"], p["ref_mp"]) if p["ref"] else None
         cold = self.engine.proc is None or self.engine.key != self.engine._key(snapref)
         first_ref = p["ref"] and self.last_ref != (p["ref"], p["ref_mp"], p["ref_mode"])
-        overhead = 0.15 + (1.1 if cold else 0) + (0.4 * rate if first_ref else 0)
+        overhead = 0.15 + ((0.4 if c.bin.name == "bin-fast" else 1.1) if cold else 0) + (0.4 * rate if first_ref else 0)
         total = overhead + sum(units) * rate + decode
         steps_1 = len(units) - (p["hires_steps"] if first_pass(p) else 0)
         known = "" in speed.rates or speed.kind(p) in speed.rates  # the very first picture: nothing to go by yet

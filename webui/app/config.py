@@ -14,6 +14,7 @@ sys.path.insert(0, str(REPO / "tools"))  # convert_lora.py is shared with the co
 
 DEFAULTS = {
     # engine
+    "engine": "auto",           # auto: the fast one where it is installed (tools/build_fast.sh), standard: the released one
     "model": "anima-q4.gguf",
     "decoder": "tae",           # tae: the tiny VAE (fast), vae: the full one
     "tiling": False,            # convert in tiles always; otherwise only where memory is short
@@ -38,7 +39,16 @@ DEFAULTS = {
 }
 _RANGES = {"threads": (0, 512), "nice": (0, 19), "keep_alive": (-1, 1440), "ram_mb": (0, 1 << 20),
            "quality": (1, 100), "snapref_keep": (1, 100), "monitor_interval": (1, 30)}
-_CHOICES = {"decoder": ("tae", "vae"), "format": ("png", "webp", "jpeg"), "preview": ("none", "proj", "tae")}
+_CHOICES = {"engine": ("auto", "standard"), "decoder": ("tae", "vae"), "format": ("png", "webp", "jpeg"), "preview": ("none", "proj", "tae")}
+FAST_NEEDS = {"avx512f", "avx512bw", "avx512dq", "avx512vl", "avx512_vnni"}  # as in tools/build_fast.sh
+
+
+def cpu_flags() -> set[str]:
+    try:
+        m = re.search(r"^flags\s*:(.*)$", Path("/proc/cpuinfo").read_text(), re.M)
+        return set(m.group(1).split()) if m else set()
+    except OSError:
+        return set()
 
 
 def version() -> str:
@@ -74,7 +84,7 @@ def read_json(path: Path, default):
 class Config:
     def __init__(self, home: Path):
         self.home = home.resolve()
-        self.bin = self.home / "bin-lowmem"
+        self.flags = cpu_flags()
         self.outputs = self.home / "outputs"
         self.loras = self.home / "loras"
         self.refs = self.home / "refs"
@@ -94,6 +104,23 @@ class Config:
 
     def __getitem__(self, key):
         return self.values[key]
+
+    @property
+    def fast(self) -> str:
+        """The fast engine: "ready", "possible" (this CPU could run it, but it is not installed) or "no"."""
+        d = self.home / "bin-fast"
+        if (d / "sd-server").is_file() and (d / "sd-cli").is_file():
+            try:
+                needs = set((d / ".cpu").read_text().split())
+            except OSError:
+                needs = FAST_NEEDS
+            if needs <= self.flags:  # the folder may have been copied from another computer
+                return "ready"
+        return "possible" if FAST_NEEDS <= self.flags else "no"
+
+    @property
+    def bin(self) -> Path:
+        return self.home / ("bin-fast" if self["engine"] == "auto" and self.fast == "ready" else "bin-lowmem")
 
     @staticmethod
     def _check(key, value):
@@ -136,7 +163,7 @@ class Config:
                       and p.stat().st_size > 300_000_000)
 
     def missing(self) -> list[str]:
-        need = ["bin-lowmem/sd-server", "bin-lowmem/sd-cli", "qwen3-q4.gguf", "vae.safetensors", "taew.safetensors"]
+        need = [f"{self.bin.name}/sd-server", f"{self.bin.name}/sd-cli", "qwen3-q4.gguf", "vae.safetensors", "taew.safetensors"]
         gone = [n for n in need if not (self.home / n).is_file()]
         if not self.models():
             gone.append("anima-q4.gguf")

@@ -124,7 +124,8 @@ class App:
         return {"version": self.version, "missing": c.missing(), "models": c.models(), "settings": c.values,
                 "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(),
                 "fields": {k: list(v[1:]) for k, v in FIELDS.items()}, "loras": self.loras.list(), "presets": self.presets,
-                "speed": self.queue.speed.rates, "computer": self.monitor.about(), "wildcards": self.wildcards(),
+                "speed": self.queue.speed.rates, "computer": self.monitor.about(), "fast": c.fast,
+                "wildcards": self.wildcards(),
                 "home": str(c.home).replace(str(Path.home()), "~", 1)}
 
     def wildcards(self) -> list[str]:
@@ -445,7 +446,7 @@ class App:
                 await app.run(app.loras.scan)
                 app.publish("loras", app.loras.list())
             queue.changed()
-            return reply({"settings": config.values})
+            return reply({"settings": config.values, "speed": queue.speed.rates})
 
         @route("POST", "/api/presets")
         async def _(req):

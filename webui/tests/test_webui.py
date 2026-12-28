@@ -345,5 +345,58 @@ class Http(Folder):
         self.assertEqual((self.dir / "refs" / name).read_bytes(), png())
 
 
+class FastEngine(Folder):
+    """The WebUI takes the engine of tools/build_fast.sh where it is installed and this CPU can run it."""
+
+    def config(self, flags="avx512f avx512bw avx512dq avx512vl avx512_vnni avx512_bf16", fast=True, needs=None):
+        for name in ["bin-lowmem"] + ["bin-fast"] * fast:
+            (self.dir / name).mkdir(exist_ok=True)
+            for program in ("sd-server", "sd-cli"):
+                (self.dir / name / program).touch()
+        if needs:
+            (self.dir / "bin-fast" / ".cpu").write_text(needs)
+        c = server.cfg.Config(self.dir)
+        c.flags = set(flags.split())
+        return c
+
+    def test_choice(self):
+        c = self.config()
+        self.assertEqual((c.fast, c.bin.name), ("ready", "bin-fast"))
+        c.update({"engine": "standard"})
+        self.assertEqual(c.bin.name, "bin-lowmem")
+        c.update({"engine": "auto"})
+        self.assertEqual(c.bin.name, "bin-fast")
+
+    def test_other_cpu(self):
+        self.assertEqual(self.config("avx2").bin.name, "bin-lowmem")
+        c = self.config(needs="avx512f avx512_made_up")
+        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
+
+    def test_not_installed(self):
+        c = self.config(fast=False)
+        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
+        c.flags = {"avx2"}
+        self.assertEqual(c.fast, "no")
+
+    def test_only_fast_installed(self):
+        c = self.config()
+        (self.dir / "bin-lowmem" / "sd-cli").unlink()
+        self.assertFalse([m for m in c.missing() if m.startswith("bin-")])
+
+    def test_speeds_are_kept_apart(self):
+        from app.jobs import Speed
+        from app.library import Library
+        c = self.config()
+        lib = Library(c)
+        lib.set_kv("speed", {"": 10.0, "decode:tae": 2.0})
+        speed = Speed(lib, c)
+        self.assertAlmostEqual(speed.rates[""], 5.5)  # a guess until the fast engine has drawn something
+        speed.learn("", 4.0)
+        self.assertEqual(speed.rates, {"": 4.0})
+        c.update({"engine": "standard"})
+        self.assertEqual(speed.rates[""], 10.0)
+        self.assertEqual(Speed(lib, c).known["bin-fast"], {"": 4.0})
+
+
 if __name__ == "__main__":
     unittest.main()

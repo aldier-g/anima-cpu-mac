@@ -164,7 +164,7 @@ export async function boot() {
 }
 export async function change(values) {
   settings.v = { ...settings.peek(), ...values };
-  try { settings.v = (await api('/api/settings', values)).settings; } catch (e) { failed(e); await boot(); }
+  try { const r = await api('/api/settings', values); settings.v = r.settings; if (r.speed) speed.v = r.speed; } catch (e) { failed(e); await boot(); }
 }
 
 // --- the form: what the next picture will be ---

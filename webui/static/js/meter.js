@@ -95,6 +95,6 @@ const openMeter = panel((anchor) => {
       })]),
     h('div.sec.tight', h('h4', t('描画エンジン'))),
     h('dl', fact(t('状態'), () => t(STATES[engine.v.state] || STATES.off)), () => (monitor.v?.engine && engine.v.state !== 'off' ? fact(t('専有メモリ'), `${gib(monitor.v.engine[0])} GB`) : null)),
-    h('div.actions', () => (engine.v.state === 'ready' && !queue.v.current ? button('bolt', t('メモリを空ける'), () => api('/api/engine', {}).catch(failed), { title: t('モデルをいま手放します。次の 1 枚は約 1 秒長くかかります') }) : null)),
+    h('div.actions', () => (engine.v.state === 'ready' && !queue.v.current ? button('bolt', t('メモリを空ける'), () => api('/api/engine', {}).catch(failed), { title: t('モデルをいま手放します。次の 1 枚は読み込みの分だけ長くかかります') }) : null)),
     h('p.fine', () => (monitor.v && settings.v.monitor !== false ? t('この表示の負荷: 1回 {n} ミリ秒、{s}ごと。ページを見ていない間は止まります', { n: monitor.v.cost.toFixed(2), s: duration(settings.v.monitor_interval).replace('.0', '') }) : ''))), { align: 'end', cls: 'meterpop' });
 });
