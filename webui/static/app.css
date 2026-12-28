@@ -206,7 +206,7 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .frame > * { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .sheet { background: var(--raised); }
 .frame img { opacity: 0; transition: opacity .16s; }
-.frame .under { opacity: 1; }
+.frame .under { opacity: 1; } .under canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .frame.ready img:not(.under) { opacity: 1; }
 .layers canvas { position: absolute; inset: 0; width: 100%; height: 100%; animation: arise .32s ease-out; }
 @keyframes arise { from { opacity: 0; } }

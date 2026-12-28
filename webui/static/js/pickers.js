@@ -170,7 +170,8 @@ const showPaint = panel((img, old) => {
     try {
       const blob = await new Promise((r) => { out.toBlob(r, 'image/png'); });
       form.mask.v = (await api('/api/upload/mask', undefined, { body: blob })).name;
-      if (form.init_strength.peek() < 0.75) form.init_strength.v = 0.85;
+      // measured: below about 0.95 the old colours shine through, at 1 the new part swells to fill all that was painted
+      if (form.init_strength.peek() < 0.9) form.init_strength.v = 0.97;
       el.close();
     } catch (e) { failed(e); }
   };

@@ -10,6 +10,8 @@ import { openViewer } from './viewer.js';
 export const focus = signal(null);        // uid of a finished picture, or null: the one being drawn
 let how = 'auto';                         // auto: each picture as it is finished, live: always the drawing, pinned: the user's choice
 export function look(uid, way) { how = way; focus.v = uid; }
+const arriving = signal(false);           // a picture is finished but not in the list yet: keep showing its last preview
+let before = null;                        // {uid, canvas}: that preview, to lie under the picture until it has loaded
 export const pin = (uid) => look(uid, uid === live()[0]?.uid ? 'auto' : 'pinned');
 const STAGES = { wait: '順番を待っています', load: '準備しています', draw: '描いています', decode: '仕上げています' };
 
@@ -36,7 +38,7 @@ export const beat = (fn) => { beats.add(fn); fn(); return () => beats.delete(fn)
 export function stage() {
   const shown = computed(() => { changedAt.v; return focus.v && pictures.byId.get(focus.v) && !pictures.byId.get(focus.v).trashed ? focus.v : null; });
   const drawing = computed(() => !!queue.v.current);
-  const mode = computed(() => (shown.v ? 'picture' : drawing.v ? 'live' : 'empty'));
+  const mode = computed(() => (shown.v ? 'picture' : drawing.v || arriving.v ? 'live' : 'empty'));
   return h('main.stage', { id: 'stage' },
     () => (mode.v === 'live' ? untracked(liveFrame) : mode.v === 'picture' ? untracked(() => pictureFrame(shown)) : untracked(empty)),
     () => (mode.v === 'picture' && drawing.v ? h('button.back', { type: 'button', onclick: () => look(null, 'live') }, h('i.pulse'), t('描いている絵を見る')) : null));
@@ -78,10 +80,12 @@ function liveFrame() {
   const bar = h('i');
   const label = h('span');
   const time = h('span.time');
-  const size = computed(() => { const c = queue.v.current; return c ? `${c.w},${c.h}` : ''; });
+  const job = signal(untracked(() => queue.v.current));
+  effect(() => { if (queue.v.current) job.v = queue.v.current; });
+  const size = computed(() => (job.v ? `${job.v.w},${job.v.h}` : ''));
   effect(() => {
     const s = sketch.v;
-    if (!s) { layer.replaceChildren(); return; }
+    if (!s) { if (!arriving.peek()) layer.replaceChildren(); return; }
     layer.append(copy(s.canvas));
     while (layer.children.length > 2) layer.firstChild.remove();
   });
@@ -95,7 +99,7 @@ function liveFrame() {
   effect(() => off);
   return h('div.stage-in',
     () => { const [w, hgt] = size.v.split(',').map(Number); return w ? untracked(() => frame(w, hgt, h('div.sheet'), layer, h('div.bar', bar))) : null; },
-    h('div.caption', h('div.words', h('p', () => queue.v.current?.prompt || ''), h('small', label, time)),
+    h('div.caption', h('div.words', h('p', () => job.v?.prompt || ''), h('small', label, time)),
       h('div.acts', () => (queue.v.count ? h('button.btn', { type: 'button', onclick: (e) => openQueue(e.currentTarget) }, t('待ち {n}枚', { n: queue.v.count })) : null), button('stop', t('止める'), stopMenu))));
 }
 
@@ -105,7 +109,7 @@ function pictureFrame(shown) {
     const p = get(shown.v);
     if (!p) return;
     const img = h('img', { alt: p.prompt.slice(0, 120), draggable: true });
-    const f = frame(p.w, p.h, h('div.sheet', { style: { background: `#${p.color || '222'}` } }), h('img.under', { src: `/thumb/${p.uid}`, alt: '' }), img);
+    const f = frame(p.w, p.h, h('div.sheet', { style: { background: `#${p.color || '222'}` } }), before?.uid === p.uid ? h('div.under', copy(before.canvas)) : h('img.under', { src: `/thumb/${p.uid}`, alt: '' }), img);
     f.style.setProperty('--glow', `#${p.color || '444'}`);
     f.addEventListener('click', () => openViewer(live(), p.uid, f));
     img.src = `/img/${p.uid}`;
@@ -193,8 +197,11 @@ export const openQueue = panel((anchor) => {
 // Finished pictures stay in view while the next one is drawn in the strip; whoever wants to watch clicks it there.
 document.addEventListener('drawing', (e) => { if (e.detail.idle) look(null, 'auto'); });
 on('done', async (d) => {
-  for (let i = 0; i < 100 && !pictures.byId.has(d.uid); i++) await new Promise((r) => { setTimeout(r, 30); });
+  if (sketch.peek()?.job === d.id) before = { uid: d.uid, canvas: sketch.peek().canvas };
+  arriving.v = true;
+  for (let i = 0; i < 100 && !pictures.byId.has(d.uid); i++) await new Promise((r) => { setTimeout(r, 15); });
   if (how === 'auto' || (how === 'live' && !queue.peek().current)) look(d.uid, 'auto');
+  arriving.v = false;
 });
 on('failed', (d) => toast(d.paused ? `${d.message} ${t('(待ち列を止めました)')}` : d.message, { kind: 'bad', ms: 12000 }));
 on('cancelled', () => toast(t('中止しました'), { ms: 1800 }));

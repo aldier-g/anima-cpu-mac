@@ -308,6 +308,8 @@ class Queue:
             self.changed()
             try:
                 await self._draw(job)
+                if not self.waiting and self.saving:  # nothing to hurry for: the picture is announced before the end of its job
+                    await asyncio.wait(self.saving)
                 self.failures = 0
                 if job.repeat:
                     again = {**job.params, "seed": random.randint(0, SEED_MAX), "prompt": job.template or job.params["prompt"]}
@@ -562,7 +564,7 @@ fn main() {{
             return
         self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds, "speed": self.speed.rates})
         self.publish("library", {"rev": self.library.rev})
-        await self.thumbs.get(uid, path)
+        asyncio.ensure_future(self.thumbs.get(uid, path))
 
     def _prune_references(self) -> None:
         """What SnapRef read from the reference pictures is about 235 MB each: keep the ones used last."""
