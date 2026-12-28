@@ -1,10 +1,12 @@
 // One picture as large as the window: flick through, zoom, read how it was made, reuse it.
-import { h, effect, computed, signal, icon, t, clamp, when, bytes, stored, calm, untracked, duration, panel, onClose } from './core.js';
+import { h, effect, computed, signal, icon, t, clamp, when, bytes, stored, calm, untracked, duration, panel, onClose, lang } from './core.js';
 import { changedAt, favourite, discard, view, albums, toast } from './store.js';
 import { iconButton, button } from './controls.js';
 import { get, reuse, again, upscale, canUpscale, vary, pictureMenu, albumMenu, download, copyText, detailsOf, purge } from './actions.js';
 import { usePicture } from './pickers.js';
 import { openCompare } from './compare.js';
+import { query, place, clearFilters } from './search.js';
+import { tags } from './tags.js';
 
 export const viewing = signal(null);
 const info = signal(stored('info') ?? true);
@@ -41,6 +43,7 @@ export function openViewer(from, uid, source) {
   }).ready.catch(() => {});
 }
 export function closeViewer() { el?.close(); }
+addEventListener('popstate', () => closeViewer());        // the back button of a phone
 const index = () => list.findIndex((p) => p.uid === viewing.peek());
 export function step(by) {
   const i = index();
@@ -147,11 +150,12 @@ const build = panel(() => {
       h('button.v-side.next', { type: 'button', 'aria-label': t('次の絵'), onclick: () => step(1) }, icon('right', 26)),
       film()),
     () => (info.v ? untracked(() => sidebar(picture)) : null));
-  el.addEventListener('close', () => { removeEventListener('keydown', keys, true); el.remove(); el = null; clearInterval(playing); playing = 0; end(); viewing.v = null; loaded.clear(); });
+  el.addEventListener('close', () => { removeEventListener('keydown', keys, true); el.remove(); el = null; if (history.state?.viewer) history.back(); clearInterval(playing); playing = 0; end(); viewing.v = null; loaded.clear(); });
   addEventListener('keydown', keys, true);   // on the window: the focus may be anywhere after a transition
   document.body.append(el);
   el.showModal();
   el.focus();
+  history.pushState({ viewer: true }, '');
   new ResizeObserver(resetZoom).observe(pane);
 
   effect(() => {
@@ -230,6 +234,17 @@ function film() {
   return box;
 }
 
+// every tag leads to the other pictures that have it, and says what it means
+function tagsOf(prompt) {
+  return prompt.split(/([,\n]+)/).map((part) => {
+    const w = part.trim();
+    if (!w || /^[,\n]+$/.test(part) || w.length > 60) return part;
+    const plain = w.replace(/^\(+|(:[\d.]+)?\)+$/g, '').toLowerCase();
+    const name = lang === 'ja' ? tags.byTag.get(plain)?.ja[0] : '';
+    return [part.match(/^\s*/)[0], h('button', { type: 'button', title: name ? `${name} ・ ${t('このタグの絵を探す')}` : t('このタグの絵を探す'), onclick: () => { clearFilters(); place.v = 'all'; query.v = `"${plain}"`; view.v = 'browse'; closeViewer(); } }, w)];
+  });
+}
+
 function sidebar(picture) {
   const more = signal(null);
   effect(() => { const uid = viewing.v; more.v = null; if (uid) detailsOf(uid).then((d) => { if (viewing.peek() === uid) more.v = d; }).catch(() => {}); });
@@ -247,7 +262,7 @@ function sidebar(picture) {
           canUpscale(p) ? button('upscale', t('高精細化'), () => upscale(p), { title: t('1.5倍の大きさで細部を描き込む') }) : null,
           button('person', t('この子を描く'), () => { usePicture(p, 'ref'); closeViewer(); }, { title: t('この子を別の場面で描く') }), button('pencil', t('一部を直す'), () => { usePicture(p, 'init'); closeViewer(); }, { title: t('下絵にする・一部を直す') }),
           button('folder', t('アルバム'), (e) => albumMenu(e.currentTarget, [p.uid])))),
-      h('section', h('div.sec', h('h3', t('プロンプト')), iconButton('copy', t('コピー'), () => copyText(p.prompt), { class: 'ib tiny' })), h('p.v-prompt', p.prompt || t('(記録なし)')),
+      h('section', h('div.sec', h('h3', t('プロンプト')), iconButton('copy', t('コピー'), () => copyText(p.prompt), { class: 'ib tiny' })), p.prompt ? h('p.v-prompt', tagsOf(p.prompt)) : h('p.none', t('(記録なし)')),
         m.prefix ? h('p.fine', `+ ${m.prefix}`) : null, d?.negative && p.cfg > 1 ? h('p.fine', `${t('ネガティブ')}: ${d.negative}`) : null),
       p.loras.length ? h('section', h('h3', 'LoRA'), p.loras.map(([n, w]) => line(n, w))) : null,
       h('section', h('h3', t('設定')), h('dl', line(t('大きさ'), `${p.w} × ${p.h}`), line(t('シード'), p.seed, p.seed), line(t('ステップ'), m.hires_steps > 1 ? `${p.steps} + ${m.hires_steps}` : p.steps), p.cfg > 1 ? line('CFG', p.cfg) : null,

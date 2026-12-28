@@ -1,6 +1,6 @@
 // What can be done with a picture, wherever it is shown.
 import { t, duration } from './core.js';
-import { api, failed, toast, form, fill, pictures, view, discard, albums, albumAct, server, draw } from './store.js';
+import { api, failed, toast, form, fill, pictures, view, discard, albums, albumAct, server, draw, values, replaced } from './store.js';
 import { menu, ask } from './controls.js';
 import { usePicture } from './pickers.js';
 import { openTable, isTable } from './table.js';
@@ -35,11 +35,12 @@ export async function settingsOf(p) {
 export async function reuse(p, { seed = true } = {}) {
   try {
     const s = await settingsOf(p);
+    const was = values();
     fill(s, { seed });
     if (!seed) form.seed.v = -1;
     view.v = 'draw';
     document.dispatchEvent(new CustomEvent('reused'));
-    toast(seed ? t('設定を読み込みました(シードも同じです)') : t('設定を読み込みました'));
+    replaced(was, seed ? t('設定を読み込みました(シードも同じです)') : t('設定を読み込みました'));
   } catch (e) { failed(e); }
 }
 export async function again(p, count = 1) {

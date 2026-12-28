@@ -25,7 +25,8 @@ This is an unofficial project, not affiliated with Anima's developer (CircleSton
   The v1.2 figures were measured with `anima-lowmem-6` (2026-12-27, EPYC 9D25). See the comparison below and [docs/benchmarks.md](docs/benchmarks.md) for the same-host comparison and details.
   - Large images such as 832×1216 take about 40% of the time in two stages: drawn at half size, then enlarged and finished (measured on Muse: about 7 min in one stage → 2 min 58 s to 3 min 15 s in v1.1 → 2 min 09 s to 2 min 19 s in v1.2). In v1.2 `--vae-tiling` is no longer needed. The composition differs from one stage for the same seed
   - A character LoRA used to make it about 1.3 times longer (Q3); on WSL2 (512×512) it adds almost nothing, and on Muse (two-stage 832×1216) it went from 200.4 s in v1.1 to 184.7 s in v1.2 (-8%)
-- Converts character LoRAs in sd-scripts format to the sd.cpp format so they can be applied (`tools/convert_lora.py`; see SKILL.md)
+- **A WebUI to draw, browse and search in the browser** (`bash webui.sh`; nothing more to install, see [docs/webui.en.md](docs/webui.en.md))
+- Converts character LoRAs in sd-scripts or ComfyUI format to the sd.cpp format so they can be applied (`tools/convert_lora.py`; see SKILL.md. The WebUI does it by itself)
 - **Draws the character of one reference picture, without a LoRA** ([SnapRef](https://github.com/ArcAnima/SnapRef) v3, ported to sd.cpp: `-r picture --snapref snapref_v3.safetensors`). From the second image of the same picture on, what was read from it is reused, which takes less time (measured on Muse: 3 min 45 s → 3 min 11 s at two-stage 832×1216 in v1.2; 3 min 15 s → 2 min 38 s at 512×512 busy in v1.1)
 
 ## v1.1 vs v1.2 (two-stage 832×1216, measured on Muse, 2026-12-27)
@@ -102,7 +103,24 @@ So that you can check it before running it:
 - **Writes to:** `~/anima/` only (change it with `ANIMA_HOME`). It does not use sudo.
 - **Runs:** the extracted sd-cli once with `--version`, to check that it starts.
 
-## Generating
+## WebUI
+
+<img src="docs/images/webui.jpg" width="720" alt="The WebUI">
+
+```sh
+bash ~/anima-cpu/webui.sh
+```
+
+The browser opens `http://127.0.0.1:7860/`. It runs on Python's standard library alone, so there is nothing to install after `install.sh`.
+
+- A prompt field with suggestions, live previews, a queue, LoRAs, reference pictures, redrawing of whole pictures or painted parts, refining, comparison tables
+- Searching, filtering and comparing what you drew (also with `sd-cli` or ComfyUI); a search takes a few milliseconds even among 10,000 pictures
+- CPU, memory and temperature, measured only while you look
+- Lets go of the model when idle, so that the memory is free
+
+How to use it, and measurements: [docs/webui.en.md](docs/webui.en.md).
+
+## Generating (command line)
 
 After installing, the steps are in [skills/anima-cpu/SKILL.md](skills/anima-cpu/SKILL.md): command examples and converting LoRAs. It is also in the format of a skill for agents such as Claude.
 
@@ -144,6 +162,11 @@ Anima is under the CircleStone Labs Non-Commercial License. The model and its de
 - **WSL2 (Ubuntu 24.04, v1.2):** 512×512, 832×1216 in two stages, a character LoRA, SnapRef, and offline install were checked with a Q4 of Anima base.
 
 ## Changes
+
+### Unreleased
+
+- Added a WebUI (`webui.sh`, [docs/webui.en.md](docs/webui.en.md))
+- `tools/convert_lora.py` also reads LoRAs in the ComfyUI format. With `--auto` it converts only when needed and finds a file converted earlier by itself. It needs less memory (142 → 17 MB for a 132 MB LoRA)
 
 ### v1.2 (2026-12-27)
 

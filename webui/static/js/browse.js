@@ -12,6 +12,7 @@ effect(() => stored('tall', tall.v));
 export const selected = signal(new Set());
 const GAP = 6;
 const HEAD = 42;
+const SPLIT = 26;                         // between two days in one line
 
 export function browse() {
   return h('div.browse', rail(), h('main.wall', topbar(), grid(), selectionBar()));
@@ -40,7 +41,7 @@ function rail() {
       const group = (test) => ways.filter(([k]) => test(k)).slice(0, 14).map(([k, n]) => choice(made, k, label(k), n.toLocaleString()));
       const models = ways.filter(([k]) => k.startsWith('model:'));
       const lorasUsed = group((k) => k.startsWith('lora:'));
-      if (!ways.length) return null;
+      if (!ways.some(([k]) => !k.startsWith('model:')) && models.length < 2) return null;
       return h('section', h('div.sec', h('h3', t('作り方'))), group((k) => !/^(lora|model):/.test(k)), lorasUsed.length ? [h('h4', 'LoRA'), lorasUsed] : null, models.length > 1 ? [h('h4', t('モデル')), group((k) => k.startsWith('model:'))] : null);
     });
 }
@@ -87,33 +88,60 @@ function grid() {
   let lastTop = 0;
   let lastTime = 0;
 
+  const ratio = (p) => clamp(p.w / p.h, 0.4, 3);
   function lay(list, wide, aim, dated) {
     rows = [];
     let y = 0;
     let i = 0;
     const n = list.length;
+    const sumOf = (a, b) => { let s = 0; for (let k = a; k < b; k++) s += ratio(list[k]); return s; };
+    const dayFrom = (a) => { const day = dayKey(list[a].created); let b = a; while (b < n && dayKey(list[b].created) === day) b++; return { day, a, b, sum: sumOf(a, b) }; };
     while (i < n) {
       let end = n;
       if (dated) {
-        const day = dayKey(list[i].created);
-        end = i;
-        while (end < n && dayKey(list[end].created) === day) end++;
-        rows.push({ y, h: HEAD, head: day, a: i, b: end });
+        const days = [dayFrom(i)];
+        end = days[0].b;
+        const widthOf = (d) => d.sum * aim + (d.b - d.a - 1) * GAP;
+        let used = widthOf(days[0]);
+        while (used < wide && end < n) { // days with few pictures share a line
+          const next = dayFrom(end);
+          if (used + SPLIT + widthOf(next) > wide) break;
+          days.push(next);
+          used += SPLIT + widthOf(next);
+          end = next.b;
+        }
+        if (days.length > 1) {
+          const gaps = (end - i - days.length) * GAP + (days.length - 1) * SPLIT;
+          const hgt = Math.min((wide - gaps) / sumOf(i, end), aim * 1.15);
+          let x = 0;
+          for (const d of days) { d.x = x; d.w = d.sum * hgt + (d.b - d.a - 1) * GAP; x += d.w + SPLIT; }
+          rows.push({ y, h: HEAD, head: days, a: i, b: end }, { y: y + HEAD, h: hgt, a: i, b: end, cuts: new Set(days.slice(1).map((d) => d.a)) });
+          y += HEAD + hgt + GAP + 10;
+          i = end;
+          continue;
+        }
+        rows.push({ y, h: HEAD, head: [{ ...days[0], x: 0, w: wide }], a: i, b: end });
         y += HEAD;
       }
-      while (i < end) {
-        let sum = 0;
-        let j = i;
-        while (j < end) {
-          sum += clamp(list[j].w / list[j].h, 0.4, 3);
-          j++;
-          if (sum * aim + (j - i - 1) * GAP >= wide) break;
-        }
-        const full = (wide - (j - i - 1) * GAP) / sum;
-        const tallness = j === end && full > aim * 1.15 ? aim : full;
-        rows.push({ y, h: tallness, a: i, b: j });
-        y += tallness + GAP;
-        i = j;
+      // as many lines as come closest to the wanted height, all filled to the edge: no picture is left over at the end
+      const total = sumOf(i, end);
+      const lines = Math.max(1, Math.round((total * aim + (end - i) * GAP) / (wide + GAP)));
+      let sum = 0;
+      let line = 1;
+      let from = i;
+      let done = 0;
+      for (; i < end; i++) {
+        sum += ratio(list[i]);
+        const last = i === end - 1;
+        if (!last && (line >= lines || done + sum + ratio(list[i + 1]) / 2 < total * line / lines)) continue;
+        const full = (wide - (i - from) * GAP) / sum;
+        const hgt = lines === 1 && full > aim * 1.2 ? aim : Math.min(full, aim * 2);
+        rows.push({ y, h: hgt, a: from, b: i + 1 });
+        y += hgt + GAP;
+        done += sum;
+        sum = 0;
+        from = i + 1;
+        line++;
       }
       y += dated ? 10 : 0;
     }
@@ -131,18 +159,21 @@ function grid() {
     for (let r = first(top - margin); r < rows.length && rows[r].y < top + seen + margin; r++) {
       const row = rows[r];
       if (row.head) {
-        const id = `d${row.head}`;
-        wanted.add(id);
-        let el = tiles.get(id);
-        if (!el) { tiles.set(id, el = h('div.day', h('b', dayName(row.head)), h('span'), h('button', { type: 'button', 'data-day': row.head }, t('選ぶ')))); field.append(el); }
-        el.children[1].textContent = t('{n}枚', { n: row.b - row.a });
-        el.style.transform = `translateY(${row.y}px)`;
+        for (const d of row.head) {
+          const id = `d${d.day}`;
+          wanted.add(id);
+          let el = tiles.get(id);
+          if (!el) { tiles.set(id, el = h('div.day', h('b', dayName(d.day)), h('span'), h('button', { type: 'button', 'data-day': d.day }, t('選ぶ')))); field.append(el); }
+          el.children[1].textContent = d.w > 120 ? t('{n}枚', { n: d.b - d.a }) : '';
+          el.style.cssText = `transform:translate(${d.x.toFixed(1)}px,${row.y}px);width:${d.w.toFixed(1)}px`;
+        }
         continue;
       }
       let x = 0;
       for (let i = row.a; i < row.b; i++) {
         const p = list[i];
-        const w = clamp(p.w / p.h, 0.4, 3) * row.h;
+        const w = ratio(p) * row.h;
+        if (row.cuts?.has(i)) x += SPLIT - GAP;
         wanted.add(p.uid);
         let el = tiles.get(p.uid);
         if (!el) { tiles.set(p.uid, el = tile(p)); field.append(el); }

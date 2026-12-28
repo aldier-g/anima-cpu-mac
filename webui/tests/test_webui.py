@@ -200,6 +200,17 @@ class Library(Folder):
         self.lib.scan(full=False)
         self.assertEqual((self.lib.rows(rev)["gone"], len(self.rows())), ([uid], 1))
 
+    def test_quick_scan_sees_new_and_deleted_folders(self):
+        self.put("a.png")
+        self.assertEqual((self.lib.scan(), self.lib.scan(full=False)), (1, 0))
+        self.put("new/b.png")
+        self.assertEqual((self.lib.scan(full=False), self.lib.scan(full=False)), (1, 0))
+        self.put("new/c.png")
+        self.assertEqual((self.lib.scan(full=False), sorted(self.rows())), (1, ["a.png", "new/b.png", "new/c.png"]))
+        import shutil
+        shutil.rmtree(self.dir / "outputs" / "new")
+        self.assertEqual((self.lib.scan(full=False), list(self.rows())), (2, ["a.png"]))
+
     def test_a_missing_drive_keeps_its_pictures(self):
         extra = self.dir / "drive"
         extra.mkdir()

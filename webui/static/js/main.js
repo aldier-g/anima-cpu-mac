@@ -1,6 +1,6 @@
 // Puts the page together: the bar at the top, the two views, keys, dropped files, messages.
 import { h, effect, icon, t, setLanguage, stored, typing, key, duration, signal, panel } from './core.js';
-import { boot, openForm, connect, sync, view, queue, server, toasts, dismiss, on, api, failed, toast, live, form, undo, favourite, fill, pictures } from './store.js';
+import { boot, openForm, connect, sync, view, queue, server, toasts, dismiss, on, api, failed, toast, live, form, undo, favourite, fill, pictures, values, replaced } from './store.js';
 import { iconButton, button } from './controls.js';
 import { composer, start } from './composer.js';
 import { stage, strip, focus, fraction, beat, remove, openQueue } from './stage.js';
@@ -76,7 +76,7 @@ async function take(files, as) {
   if (as === 'ref' || as === 'init') { await useFile(picture, as); return; }
   try {
     const got = await api('/api/inspect', undefined, { body: picture });
-    if (got.settings.prompt) { fill({ ...got.settings, width: Math.round(got.w / 16) * 16, height: Math.round(got.h / 16) * 16 }); toast(t('画像から設定を読み込みました')); } else if (as === 'read') toast(t('この画像には設定が入っていません'), { kind: 'bad' }); else await useFile(picture, server.v.snapref ? 'ref' : 'init');
+    if (got.settings.prompt) { const was = values(); fill({ ...got.settings, width: Math.round(got.w / 16) * 16, height: Math.round(got.h / 16) * 16 }); replaced(was, t('画像から設定を読み込みました')); } else if (as === 'read') toast(t('この画像には設定が入っていません'), { kind: 'bad' }); else await useFile(picture, server.v.snapref ? 'ref' : 'init');
   } catch (e) { failed(e); }
 }
 
@@ -147,7 +147,7 @@ async function main() {
   addEventListener('paste', (e) => {
     if (document.querySelector('dialog[open]')) return;
     const f = [...(e.clipboardData?.files || [])];
-    if (f.length) { e.preventDefault(); take(f, null); } else if (!typing()) { const s = e.clipboardData.getData('text'); if (s.trim()) { view.v = 'draw'; form.prompt.v = s.trim(); toast(t('プロンプトに貼り付けました')); } }
+    if (f.length) { e.preventDefault(); take(f, null); } else if (!typing()) { const s = e.clipboardData.getData('text'); if (s.trim()) { const was = values(); view.v = 'draw'; form.prompt.v = s.trim(); replaced(was, t('プロンプトに貼り付けました')); } }
   });
   connect();
   await sync();

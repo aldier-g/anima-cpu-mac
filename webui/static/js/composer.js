@@ -1,7 +1,7 @@
 // The left side: what to draw. The few things everybody needs are in sight, everything else under "詳細設定".
 import { h, effect, computed, signal, icon, t, duration, stored, key, untracked, panel, lang } from './core.js';
 import { server, queue, form, count, endless, formTime, estimate, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
-  loras, presets, pictures, changedAt, api, failed, toast, values, fill, live } from './store.js';
+  loras, presets, pictures, changedAt, api, failed, toast, values, fill, live, replaced } from './store.js';
 import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
 import { promptBox, words, hasTag, toggleTag } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
@@ -12,6 +12,8 @@ const SAMPLER_NAMES = { euler: 'Euler(標準)', euler_a: 'Euler a', heun: 'Heun(
   euler_a_cfg_pp: 'Euler a CFG++', euler_ge: 'Euler GE', 'dpm++2m_sde': 'DPM++ 2M SDE', 'dpm++2m_sde_bt': 'DPM++ 2M SDE BT', lms: 'LMS' };
 const SCHEDULER_NAMES = { beta: 'Beta(標準)', simple: 'Simple', sgm_uniform: 'SGM Uniform', discrete: 'Discrete', karras: 'Karras', exponential: 'Exponential', gits: 'GITS',
   smoothstep: 'Smoothstep', kl_optimal: 'KL Optimal', lcm: 'LCM', bong_tangent: 'Bong Tangent', logit_normal: 'Logit Normal', flux: 'Flux', flux2: 'Flux 2' };
+
+const made = new Set();                    // by the dice: not worth keeping
 
 export async function start(extra) {
   if (server.v.missing.length) return failed(new Error(t('必要なファイルがありません。install.sh を実行してください')));
@@ -26,10 +28,10 @@ export function composer() {
         h('div.ink-foot',
           h('button.chip', { type: 'button', 'aria-pressed': () => (form.prefix.v ? 'true' : 'false'), title: () => t('先頭に付ける言葉: {x}', { x: form.prefix.v || stored('prefix') || QUALITY }), onclick: () => togglePrefix() }, icon('star', 14), t('品質タグ')),
           h('span.fill'),
-          () => (form.prompt.v ? iconButton('x', t('消す'), () => { form.prompt.v = ''; prompt.focus(); }, { class: 'ib tiny' }) : null))),
+          () => (form.prompt.v ? iconButton('x', t('消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
       h('div.tools',
         button('tag', t('タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
-        button('dice', t('おまかせ'), () => { form.prompt.v = surprise(); }, { title: t('場面を思いつきで作る') }),
+        button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
         button('clock', t('履歴'), (e) => openHistory(e.currentTarget), { title: t('使ったプロンプトから選ぶ') }),
         button('folder', t('プリセット'), (e) => openPresets(e.currentTarget), { title: t('設定をまとめて保存・呼び出し') })),
       materials(), shape(), effort(), more()),
@@ -158,7 +160,7 @@ function more() {
         range('hires_ratio', '1 段目の大きさ', '仕上がりに対する比', { step: 0.05 }),
         line('hires_upscaler', '拡大の方法', select(form.hires_upscaler, fields.hires_upscaler[1].map((v) => [v, v]), t('拡大の方法')))])),
     h('div.group', h('h4', t('上級')),
-      line('prefix', '品質タグの中身', textField(form.prefix, { label: t('品質タグの中身'), placeholder: QUALITY, onset: (v) => v && stored('prefix', v) }), 'プロンプトの先頭に毎回付ける言葉', true),
+      line('prefix', '品質タグの中身', textField(form.prefix, { label: t('品質タグの中身'), placeholder: QUALITY, onset: (v) => v && stored('prefix', v) }), 'プロンプトの先頭に毎回付ける言葉。safe は露出の多い絵を避けるためのタグです', true),
       range('eta', 'Eta', '毎ステップ足すノイズ。左端でサンプラーの標準', { step: 0.05, max: 1, auto: [-1, t('標準')] }),
       range('flow_shift', 'Flow shift', '大きいほど構図づくりに時間を割きます。左端で自動', { step: 0.1, auto: [0, t('自動')] }),
       line('sigmas', 'シグマを直接指定', textField(form.sigmas, { label: t('シグマを直接指定'), placeholder: '1.0, 0.8, 0.5, 0' }), 'ノイズ量の並び。指定するとステップ数とスケジューラーは使われません', true),
@@ -217,7 +219,7 @@ const openHistory = panel((anchor) => {
   const pop = popover(beside(anchor), h('div.histbox', h('div.tagbox-top', icon('search', 16), search),
     h('div.histlist', () => {
       const list = all.filter((p) => p.prompt.toLowerCase().includes(query.v)).slice(0, 80);
-      return list.length ? list.map((p) => h('button', { type: 'button', onclick: () => { form.prompt.v = p.prompt; pop.close(); } }, h('img', { src: `/thumb/${p.uid}`, loading: 'lazy', alt: '', style: { background: `#${p.color || '888'}` } }), h('span', p.prompt))) : h('p.none', t('まだありません'));
+      return list.length ? list.map((p) => h('button', { type: 'button', onclick: () => { const was = values(); form.prompt.v = p.prompt; pop.close(); replaced(was, t('プロンプトを入れました')); } }, h('img', { src: `/thumb/${p.uid}`, loading: 'lazy', alt: '', style: { background: `#${p.color || '888'}` } }), h('span', p.prompt))) : h('p.none', t('まだありません'));
     })), { side: 'right', cls: 'histpop' });
   search.focus();
 });
@@ -234,9 +236,9 @@ const openPresets = panel((anchor) => {
   };
   const pop = popover(beside(anchor), h('div.presetbox',
     () => (presets.v.length ? presets.v.map((p) => h('div.preset',
-      h('button.preset-main', { type: 'button', onclick: () => { fill(p.params, { seed: false }); pop.close(); toast(t('「{x}」を読み込みました', { x: p.name })); } },
+      h('button.preset-main', { type: 'button', onclick: () => { const was = values(); fill(p.params, { seed: false }); pop.close(); replaced(was, t('「{x}」を読み込みました', { x: p.name })); } },
         p.cover && pictures.byId.has(p.cover) ? h('img', { src: `/thumb/${p.cover}`, alt: '' }) : h('span.noimg', icon('sliders')),
         h('span', h('b', p.name), h('small', `${p.params.width}×${p.params.height} ・ ${p.params.prompt.slice(0, 60) || t('プロンプトなし')}`))),
       iconButton('trash', t('消す'), () => write(presets.peek().filter((x) => x !== p)), { class: 'ib tiny' }))) : h('p.none', t('よく使う設定に名前を付けて、いつでも呼び出せます'))),
-    h('div.actions', button('plus', t('いまの設定を保存'), save, { class: 'btn primary' }), button('undo', t('最初の状態に戻す'), () => { fill({ ...START, prompt: '' }); pop.close(); }))), { side: 'right', cls: 'presetpop' });
+    h('div.actions', button('plus', t('いまの設定を保存'), save, { class: 'btn primary' }), button('undo', t('最初の状態に戻す'), () => { const was = values(); fill({ ...START, prompt: '' }); pop.close(); replaced(was, t('最初の状態に戻しました')); }))), { side: 'right', cls: 'presetpop' });
 });

@@ -25,7 +25,8 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
   v1.2 の値は `anima-lowmem-6`（2026-12-27、EPYC 9D25）で計測。同一ホスト比較の詳細は下の比較画像と [docs/benchmarks.md](docs/benchmarks.md)（英語）。
   - 832×1216 などの大きい画像は、半分のサイズで描いてから拡大して仕上げる二段階生成で、時間が約4割になる（Muse の実測で 1段階約7分 → v1.1 で 2分58秒〜3分15秒 → v1.2 で 2分09秒〜2分19秒）。v1.2 では `--vae-tiling` も不要になった。同じシードでも1段階とは構図が変わる
   - キャラLoRAを使うと以前（Q3）は約1.3倍かかった。WSL2（512×512）では上乗せがほぼなくなり、Muse の 832×1216 二段階生成では v1.1 の 200.4秒 → v1.2 で 184.7秒（-8%）になった
-- sd-scripts形式のキャラLoRAを sd.cpp 形式に変換して適用可能（`tools/convert_lora.py`、手順は SKILL.md）
+- **ブラウザで描いて、見て、探せる WebUI**（`bash webui.sh`。追加のインストールは不要。詳しくは [docs/webui.md](docs/webui.md)）
+- sd-scripts形式・ComfyUI形式のキャラLoRAを sd.cpp 形式に変換して適用可能（`tools/convert_lora.py`、手順は SKILL.md。WebUI では自動）
 - **LoRAなしで、参照画像1枚からキャラを再現**（[SnapRef](https://github.com/ArcAnima/SnapRef) v3 を sd.cpp に移植。`-r 画像 --snapref snapref_v3.safetensors`）。同じ参照画像の2枚目からは、保存した解析結果を使うので短くなる（Muse 実測：v1.2 832×1216 二段階で 3分45秒 → 3分11秒、v1.1 512×512 混雑時で 3分15秒 → 2分38秒）
 
 ## v1.1 と v1.2 の比較（832×1216 二段階生成、Muse 実測、2026-12-27）
@@ -102,7 +103,24 @@ bash ~/anima-cpu/install.sh
 - **書き込み先:** `~/anima/`（`ANIMA_HOME` で変更可）だけ。sudo は使わない。
 - **実行するもの:** 展開した sd-cli を `--version` で1回起動して、動くことを確かめる。
 
-## 生成のしかた
+## WebUI
+
+<img src="docs/images/webui.jpg" width="720" alt="WebUI の画面">
+
+```sh
+bash ~/anima-cpu/webui.sh
+```
+
+ブラウザで `http://127.0.0.1:7860/` が開きます。Python の標準ライブラリだけで動くので、`install.sh` のあとに入れるものはありません。
+
+- 日本語で打つと英語のタグが出る入力欄、途中経過の表示、待ち列、LoRA・参照画像・下絵・部分修正・高精細化・比較表
+- 描いた絵の検索・絞り込み・比較（`sd-cli` や ComfyUI で描いた絵も）。1 万枚でも検索は数ミリ秒
+- CPU・メモリ・温度の表示（見ている間だけ測る）
+- 使わない間はモデルを手放し、メモリを空ける
+
+使い方と実測は [docs/webui.md](docs/webui.md)。
+
+## 生成のしかた（コマンドライン）
 
 インストール後、手順は [skills/anima-cpu/SKILL.md](skills/anima-cpu/SKILL.md) にまとめてある（コマンド例、LoRA の変換）。Claude などのエージェントのスキルとしても使える形式。
 
@@ -144,6 +162,11 @@ Animaは CircleStone Labs Non-Commercial License。モデルと派生物（LoRA�
 - **WSL2（Ubuntu 24.04、v1.2）:** 512×512、832×1216 二段階生成、キャラLoRA、SnapRef、オフライン導入を Anima base の Q4 で確認済み。
 
 ## 変更履歴
+
+### 未リリース
+
+- WebUI を追加（`webui.sh`、[docs/webui.md](docs/webui.md)）
+- `tools/convert_lora.py` が ComfyUI 形式の LoRA にも対応。`--auto` を付けると、必要なときだけ変換し、2 回目からは変換済みのファイルを自動で見つけて使う。変換のメモリを削減（132 MB の LoRA で 142 → 17 MB）
 
 ### v1.2（2026-12-27）
 

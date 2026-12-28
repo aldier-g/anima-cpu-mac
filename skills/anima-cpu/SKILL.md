@@ -77,11 +77,15 @@ bin-lowmem/sd-cli --diffusion-model anima-q4.gguf --llm qwen3-q4.gguf \
 
 ## 3. A character LoRA
 
-A LoRA made with sd-scripts (keys `lora_unet_*` / `lora_te_*`, as ComfyUI reads them) must be converted once:
+A LoRA made with sd-scripts (keys `lora_unet_*` / `lora_te_*`) or saved for ComfyUI (keys `diffusion_model.*` with
+`lora_A` / `lora_B`) must be converted once:
 
 ```sh
 python3 /home/hatch/anima-cpu/tools/convert_lora.py <the LoRA>.safetensors /home/hatch/anima/loras/<name>.safetensors
 ```
+
+(`convert_lora.py --auto <the LoRA>.safetensors` does this only when needed and prints the path of the file to use; the
+copies it makes are in `loras/converted/`, so the name in the prompt is then `<lora:converted/<name>:0.6>`.)
 
 - It must say `skipped 0`. Otherwise show the user the skipped keys; do not add to the script's mapping by guesswork.
 - Then put `<lora:<name>:0.6>` and the LoRA's trigger word in the prompt. Ask the user for the trigger word, or find it

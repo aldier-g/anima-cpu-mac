@@ -117,33 +117,48 @@ class Library:
         return [self.config.outputs, *(Path(d) for d in self.config["library_dirs"])]
 
     def _walk(self, changed_only: bool):
-        """Yield (folder, entries) of every folder; with changed_only, of those whose date is not the one seen last."""
-        for root in self.roots():
-            stack = [str(root)]
-            while stack:
-                d = stack.pop()
+        """Yield (folder, pictures in it) of every folder; with changed_only, of those whose date changed since."""
+        roots = [str(r) for r in self.roots()]
+        if changed_only:
+            stack = [r for r in roots if r not in self._dirs]
+            for d, stamp in self._dirs.items():
                 try:
-                    stamp = os.stat(d).st_mtime_ns
-                    if changed_only and self._dirs.get(d) == stamp:
-                        stack += [k for k in self._dirs if os.path.dirname(k) == d]
-                        continue
-                    with os.scandir(d) as it:
-                        entries = [e for e in it if not e.name.startswith(".")]
-                    self._dirs[d] = stamp
-                    stack += [e.path for e in entries if e.is_dir(follow_symlinks=False)]
-                    yield d, [e for e in entries if os.path.splitext(e.name)[1].lower() in SUFFIXES and e.is_file()]
+                    if os.stat(d).st_mtime_ns != stamp:
+                        stack.append(d)
                 except OSError:
-                    self._dirs.pop(d, None)
+                    stack.append(d)
+        else:
+            stack = roots
+        seen = set()
+        while stack:
+            d = stack.pop()
+            if d in seen:
+                continue
+            seen.add(d)
+            try:
+                stamp = os.stat(d).st_mtime_ns
+                with os.scandir(d) as it:
+                    entries = [e for e in it if not e.name.startswith(".")]
+                stack += [e.path for e in entries if e.is_dir(follow_symlinks=False) and not (changed_only and e.path in self._dirs)]
+                self._dirs[d] = stamp
+                yield d, [e for e in entries if os.path.splitext(e.name)[1].lower() in SUFFIXES and e.is_file()]
+            except OSError:
+                self._dirs.pop(d, None)
+                if d not in roots and any(d.startswith(r + os.sep) and os.path.isdir(r) for r in roots):
+                    yield d, []  # deleted; a root that is gone is a drive that is not there now
 
     def scan(self, full=True, progress=None) -> int:
         """Bring the index in line with the folders. Returns how many entries changed."""
+        folders = list(self._walk(not full))
+        if not folders:
+            return 0
         with self.lock:
             known = {r["path"]: r for r in self.db.execute("SELECT uid,path,mtime,bytes FROM images WHERE trashed IS NULL")}
         by_dir: dict[str, set] = {}
         for p in known:
             by_dir.setdefault(os.path.dirname(str(self._abs(p))), set()).add(p)
         fresh, seen_dirs = [], set()
-        for d, entries in self._walk(not full):
+        for d, entries in folders:
             seen_dirs.add(d)
             here = by_dir.get(d, set())
             for e in entries:

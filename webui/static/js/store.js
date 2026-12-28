@@ -173,7 +173,8 @@ export const RATIOS = [['9:16', [[384, 688], [576, 1024], [768, 1344], [896, 163
   ['4:3', [[592, 448], [896, 672], [1152, 864], [1440, 1088]]], ['3:2', [[640, 416], [960, 640], [1216, 832], [1536, 1024]]],
   ['16:9', [[688, 384], [1024, 576], [1344, 768], [1632, 896]]]];
 export const EFFORTS = [{ name: 'はやい', steps: 4, hires_steps: 1 }, { name: 'ていねい', steps: 8, hires_steps: 1 }, { name: 'じっくり', steps: 12, hires_steps: 2 }];
-export const START = { prompt: '', prefix: 'masterpiece, best quality', negative: 'worst quality, low quality, blurry, jpeg artifacts', width: 832, height: 1216 };
+// "safe" is one of the model's own tags: without it, it now and then draws people with far less on than asked for
+export const START = { prompt: '', prefix: 'masterpiece, best quality, safe', negative: 'worst quality, low quality, blurry, jpeg artifacts', width: 832, height: 1216 };
 export const QUALITY = START.prefix;
 const kept = stored('form') || {};
 export const form = {};                   // one signal for each setting
@@ -206,6 +207,12 @@ export function fill(params, { seed = true, inputs = true } = {}) {
     if (!inputs && ['init', 'mask', 'ref'].includes(k)) continue;
     form[k].v = k in params && params[k] !== null ? params[k] : k === 'negative' ? form[k].peek() : k === 'prefix' ? '' : base[k];
   }
+}
+
+// after something replaced the form: a way back
+export function replaced(before, text) {
+  const changed = Object.keys(before).some((k) => JSON.stringify(before[k]) !== JSON.stringify(form[k].peek()));
+  toast(text, changed && before.prompt ? { label: t('元に戻す'), action: () => { for (const k in before) form[k].v = before[k]; }, ms: 7000 } : {});
 }
 
 // --- how long it will take (the same sums as in jobs.py) ---

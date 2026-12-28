@@ -35,6 +35,9 @@ class Cancelled(Exception):
     pass
 
 
+CRASHED = "エンジンが途中で終了しました(メモリ不足の可能性があります)"
+
+
 def child_setup(nice: int, idle: bool = False):
     """What a child process does before it starts: die with the server, and give way to other programs."""
     def setup():
@@ -67,12 +70,22 @@ class Engine:
         self.state = "off"  # off, starting, ready, busy
         self.proc: asyncio.subprocess.Process | None = None
         self.key = None
-        self.dir = Path(tempfile.mkdtemp(prefix="anima-webui-"))  # private (0700): nobody else reaches the socket
-        self.socket = str(self.dir / "engine.sock")
+        self._dir: Path | None = None
         self.lines: deque[str] = deque(maxlen=300)
         self._reader = None
         self._idle = None
         self.since = 0.0
+
+    @property
+    def dir(self) -> Path:
+        """For the socket and for pictures on their way: private (0700), so that nobody else reaches the engine."""
+        if not self._dir:
+            self._dir = Path(tempfile.mkdtemp(prefix="anima-webui-"))
+        return self._dir
+
+    @property
+    def socket(self) -> str:
+        return str(self.dir / "engine.sock")
 
     def status(self) -> dict:
         return {"state": self.state, "pid": self.proc.pid if self.proc else None}
@@ -174,15 +187,14 @@ class Engine:
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-        try:
-            os.unlink(self.socket)
-        except OSError:
-            pass
+        if self._dir:
+            Path(self.socket).unlink(missing_ok=True)
         self._set("off")
 
     async def close(self) -> None:
         await self.stop()
-        shutil.rmtree(self.dir, ignore_errors=True)
+        if self._dir:
+            shutil.rmtree(self._dir, ignore_errors=True)
 
     # --- freeing the memory when idle ---
     def hold(self) -> None:
@@ -210,7 +222,8 @@ class Engine:
         try:
             reader, writer = await asyncio.open_unix_connection(self.socket, limit=1 << 20)
         except OSError as e:
-            raise EngineError("エンジンに接続できませんでした") from e
+            gone = self.state == "busy" or not self.proc or self.proc.returncode is not None
+            raise EngineError(self.reason(CRASHED) if gone else "エンジンに接続できませんでした") from e
         try:
             data = b"" if body is None else json.dumps(body).encode()
             writer.write((f"{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n"
@@ -221,7 +234,7 @@ class Engine:
             m = re.search(rb"content-length: *(\d+)", head, re.I)
             return status, await (reader.readexactly(int(m.group(1))) if m else reader.read())
         except (OSError, asyncio.IncompleteReadError, ValueError) as e:
-            raise EngineError(self.reason("エンジンが途中で終了しました(メモリ不足の可能性があります)")) from e
+            raise EngineError(self.reason(CRASHED)) from e
         finally:
             writer.close()
 

@@ -321,7 +321,8 @@ class Queue:
                 self.publish("failed", {"id": job.id, "message": f"{type(e).__name__}: {e}", "paused": False, "log": []})
             finally:
                 self.current = None
-                self.changed()
+                if self.paused or not self.waiting:  # otherwise the next one starts now, and that is news enough
+                    self.changed()
 
     async def _prepare(self, source: Path, w: int, h: int, mask=False) -> str:
         """A picture cropped and resized to the size to draw, as base64. (The engine alone would do it coarsely.)"""
