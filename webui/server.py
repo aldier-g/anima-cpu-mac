@@ -97,7 +97,10 @@ class App:
     async def _watch(self) -> None:
         """Pictures that other programs put in the folders appear by themselves (only the folders' dates are read)."""
         while self.streams:
-            await self.scan(full=False)
+            try:
+                await self.scan(full=False)
+            except Exception as e:  # a folder in a strange state must not end the watch
+                log(f"watching the folders: {type(e).__name__}: {e}")
             await asyncio.sleep(4)
         self._watching = None
 
@@ -522,7 +525,7 @@ async def main() -> None:
     for s in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(s, stop.set)
     worker = asyncio.ensure_future(app.queue.run())
-    first = asyncio.ensure_future(app.scan())
+    first = asyncio.ensure_future(asyncio.gather(app.run(app.loras.scan), app.scan()))
     if can_open:
         loop.run_in_executor(None, webbrowser.open, url)
     await stop.wait()

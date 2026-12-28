@@ -250,6 +250,24 @@ class Library(Folder):
         self.lib.album("delete", [], album)
         self.assertEqual((self.rows()["a.png"]["albums"], self.lib.rows()["albums"]), (0, []))
 
+    def test_loras_in_two_formats_and_a_link_in_a_circle(self):
+        extra = self.dir / "comfy"
+        extra.mkdir()
+        lora(extra / "hero.safetensors", COMFY, md={"ss_tag_frequency": json.dumps({"a": {"hero_x": 20, "solo": 19, "1girl": 20}}), "ss_network_dim": "4"})
+        (extra / "loop").symlink_to(extra)
+        (extra / "other.safetensors").write_bytes(b"not one")
+        self.app.config.values["lora_dirs"] = [str(extra)]
+        item, = [x for x in self.app.loras.scan() if x["name"] == "hero"]
+        self.assertEqual((item["trigger"], item["format"], item["rank"]), ("hero_x", "comfyui", "4"))
+        path, converted = self.app.loras.ready(self.app.loras.items[item["id"]])
+        self.assertEqual((path, converted, self.app.loras.ready(self.app.loras.items[item["id"]])[1]), ("converted/hero.safetensors", True, False))
+        self.assertEqual(len([x for x in self.app.loras.scan() if x["id"] == item["id"]]), 1)
+        self.assertEqual(self.app.loras.find("hero")["id"], item["id"])
+        lora(extra / "ready.safetensors", SDCPP, seed=5)  # readable as it is, but outside the engine's folder
+        self.app.loras.scan()
+        path, converted = self.app.loras.ready(self.app.loras.find("ready"))
+        self.assertTrue((self.dir / "loras" / path).is_file() and path.startswith("converted/") and not converted)
+
     def test_settings(self):
         c = self.app.config
         for bad in ({"threads": -1}, {"preview": "x"}, {"model": "../x"}, {"library_dirs": ["relative"]}, {"library_dirs": ["/nonexistent"]}, {"nope": 1}, {"embed": 1}):

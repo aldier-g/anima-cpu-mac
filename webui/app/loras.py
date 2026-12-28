@@ -64,8 +64,14 @@ class Loras:
     def scan(self) -> list[dict]:
         with self.lock:
             found: dict[str, dict] = {}
+            seen: set[str] = set()  # a link may lead back to a folder above it
             for folder in self.config.lora_dirs():
                 for root, dirs, names in os.walk(folder, followlinks=True):
+                    real = os.path.realpath(root)
+                    if real in seen:
+                        dirs[:] = []
+                        continue
+                    seen.add(real)
                     dirs[:] = [d for d in dirs if not d.startswith(".")
                                and Path(root, d) != self.config.loras / convert_lora.CONVERTED_DIR]
                     for name in sorted(names):

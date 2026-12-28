@@ -259,7 +259,8 @@ class Server:
         return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
     async def _send(self, req: Request, res: Response, writer, keep: bool) -> None:
-        headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", **res.headers,
+        headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+                   "Cross-Origin-Resource-Policy": "same-origin", **res.headers,
                    "Connection": "keep-alive" if keep else "close"}
         if res.stream:
             headers["Connection"] = "close"

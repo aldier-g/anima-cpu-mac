@@ -190,7 +190,7 @@ class Queue:
         self.waiting: deque[Job] = deque()
         self.current: Job | None = None
         self.paused = False
-        self.wake = asyncio.Event()
+        self.wake: asyncio.Event | None = None  # made by run(), in the event loop
         self.failures = 0
         self.saving: set[asyncio.Task] = set()
         self.last_ref = None
@@ -237,9 +237,13 @@ class Queue:
         else:
             self.waiting.extend(jobs)
         self.failures = 0
-        self.wake.set()
+        self._wake()
         self.changed()
         return [j.id for j in jobs]
+
+    def _wake(self) -> None:
+        if self.wake:
+            self.wake.set()
 
     @staticmethod
     def input(folder: Path, name: str) -> Path | None:
@@ -273,7 +277,7 @@ class Queue:
         elif action in ("pause", "resume"):
             self.paused = action == "pause"
             self.failures = 0
-            self.wake.set()
+            self._wake()
         else:
             raise ValueError("unknown action")
         self.changed()
@@ -293,6 +297,7 @@ class Queue:
 
     # --- drawing them ---
     async def run(self) -> None:
+        self.wake = asyncio.Event()
         while True:
             while self.paused or not self.waiting:
                 self.wake.clear()

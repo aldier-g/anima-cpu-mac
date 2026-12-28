@@ -152,6 +152,6 @@ async function main() {
   connect();
   await sync();
   if (!queue.peek().current && !focus.peek() && live()[0]) focus.v = live()[0].uid;
-  requestIdleCallback?.(() => loadTags());
+  (window.requestIdleCallback || setTimeout)(() => loadTags());  // Safari has no idle callback
 }
 main();
