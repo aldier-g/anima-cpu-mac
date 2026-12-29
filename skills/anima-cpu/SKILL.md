@@ -55,7 +55,7 @@ bin-lowmem/sd-cli --diffusion-model anima-q4.gguf --llm qwen3-q4.gguf \
   range, and that your replies will be slow until it finishes: you run on the same CPU.
 - **Run it in the foreground and wait.** On Muse a process left in the background may stop when you end your turn.
 - **`bin-fast/sd-cli`.** Where this file exists, use it instead of `bin-lowmem/sd-cli`: same options, the same image to
-  the last pixel, in 50 to 75 % of the time. If it says `failed to initialize backend`, it was built for another CPU: go back
+  the last pixel, in less time (15 to 24% less on Muse). If it says `failed to initialize backend`, it was built for another CPU: go back
   to `bin-lowmem/sd-cli`. `bash /home/hatch/anima-cpu/tools/build_fast.sh` builds it, once; it needs git, cmake, g++, 3.5 GB
   of free memory (Muse's VM has less) and a CPU with AVX-512 VNNI, and says so if something is missing. Building keeps all
   cores busy for minutes, so do it only when the user asks for more speed.

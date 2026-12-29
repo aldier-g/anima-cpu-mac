@@ -366,11 +366,19 @@ AMD Ryzen AI Max+ 395 (Zen 5, 16 cores, 512-bit data paths, libggml-cpu for `zen
 | 832×1216, two stages, character LoRA | 13.86 s | 6.74 s | 2.06× | |
 | 512×512, SnapRef, reference already read | 6.97 s | 3.10 s | 2.25× | |
 
-One run each, as logged by sd-cli: SnapRef with a new reference 8.65 → 4.58 s; SnapRef with `--snapref-strength 1.5`, whose attention is not rewritten, 7.33 → 4.55 s; 2048×2048, one step in one stage, 40.6 → 26.7 s (the larger the image, the more of the time goes to the products of attention, which the release already does with BF16). Through the WebUI (the model stays loaded; 4 runs each): 512×512 3.90 → 2.20 s, 832×1216 9.92 → 5.25 s.
+One run each, as logged by sd-cli: SnapRef with a new reference 8.65 → 4.58 s; SnapRef with `--snapref-strength 1.5`, whose attention is not rewritten, 7.33 → 4.55 s; 2048×2048, one step in one stage, 40.6 → 26.7 s (the larger the image, the more of the time goes to the products of attention, which the release already does with BF16). With `sd-server`, which keeps the model loaded, previews and saving included (4 runs each): 512×512 3.90 → 2.20 s, 832×1216 9.92 → 5.25 s.
+
+On Muse's VM, 832×1216, with the same images (a shared CPU: the times change from run to run):
+
+| | Released | Fast | Change |
+|---|---:|---:|---:|
+| t2i | 154.5 s | 116.8 s | -24% |
+| Character LoRA | 151.5 s | 128.7 s | -15% |
+| SnapRef | 218.7 s | 167.1 s | -24% |
 
 As on a small VM, with 2 cores, `-t 2` and a limit of 1200 MB without swap (1 step, 512×512, one run each): 6.65 → 3.48 s; SnapRef, new reference 13.94 → 9.14 s, the next image 7.97 → 4.51 s.
 
-How much is gained depends on the CPU. In the virtual machines below, through the WebUI, the time falls to 70 to 77 % without BF16 (as Cascade Lake or Ice Lake) and to about 55 % with it (as Cooper Lake).
+How much is gained depends on the CPU. In the virtual machines below, with `sd-server`, the time falls to 70 to 77 % without BF16 (as Cascade Lake or Ice Lake) and to about 55 % with it (as Cooper Lake).
 
 Threads of the fast engine wait for each other by looking again and again, but give up the processor when that takes longer than microseconds. Without this it was slower than the released engine wherever its threads do not all have a core to themselves. Seconds for two steps of 512×512 (256×256 in the last line), median of 2 to 4:
 
@@ -407,13 +415,12 @@ With the text prompt alone, 98 % of the time of the graphs is now spent in these
 Compared by pixel (PNG files differ, as they are compressed differently), seed 7, mostly small sizes:
 
 - 55 combinations: sizes from 176×704 to 640×208 with odd numbers of tokens, 1 to 9 steps, CFG 1 / 3 / 4, short, long, weighted and Japanese prompts, two stages, LoRAs of rank 4 to 128 in three types and two at once, img2img, the full VAE, tiles, bands of 8 MB and none, blocks streamed from the disk, each `SD_` switch of the release, 1 / 2 / 3 / 7 / 32 threads, and SnapRef with references of odd sizes, two references, four LoRA types, another strength and mode, CFG and two stages. All identical, as was one image of 2048×2048.
-- The libraries for `skylakex`, `cascadelake`, `icelake`, `cooperlake`, `haswell` and `alderlake`, run on this CPU, with a LoRA and with SnapRef: identical to the released library for the same CPU, and faster.
-- 18 kinds of images through the WebUI (also other samplers, the step-skipping `--cache-mode`s, painted areas), and images after a cancelled one: identical.
+- Built with the options of the release, which makes a library for every kind of CPU: each of the 13 from `x64` to `zen4`, run on this CPU, draws the same image as the released library of that name, and faster (those with AVX2 and later also with SnapRef, six of them with a LoRA). So the two patches could go into the release itself, for machines that cannot build. Only `sapphirerapids`, which needs AMX, could not be run here.
+- 18 kinds of images with `sd-server` (also other samplers, the step-skipping `--cache-mode`s, painted areas), and images after a cancelled one: identical.
 - The tokenizer: 4.45 million comparisons with the old one, no difference.
-
 - Built with GCC 11.4 (Ubuntu 22.04), 12.2 (Debian 12), 13.3 (Ubuntu 24.04), 14.2 (Debian 13) and 15.3 (Fedora 43), six kinds of images each (one and two stages, CFG 3, LoRA, SnapRef, img2img): identical to the released engine on the same system. With glibc 2.41 and later both engines draw slightly different details than with 2.39, because its mathematical functions round differently.
-- Built in virtual machines (KVM on the CPU above) that present themselves as `EPYC-Genoa`, `Cooperlake`, `Icelake-Server` and `Cascadelake-Server`, three images through the WebUI each: identical to the released engine, which takes another library on each of them. As `EPYC-Milan`, without AVX-512, nothing is built, and the WebUI does not use a `bin-fast/` copied there.
+- Built in virtual machines (KVM on the CPU above) that present themselves as `EPYC-Genoa`, `Cooperlake`, `Icelake-Server` and `Cascadelake-Server`, three images with `sd-server` each: identical to the released engine, which takes another library on each of them. As `EPYC-Milan`, without AVX-512, nothing is built, and a `bin-fast/` copied there ends with `failed to initialize backend`.
 
 `build_fast.sh` compares one image at the end. Another compiler may order additions differently, which moves details as in the sections above without lowering the quality; the script says so when it happens.
 
-Not tried: other CPUs themselves (Zen 4, Intel), Muse, other compilers than GCC, the `sapphirerapids` library (needs AMX).
+Not tried: machines other than this one and Muse's, other compilers than GCC, the `sapphirerapids` library (needs AMX).

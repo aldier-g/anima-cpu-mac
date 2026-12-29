@@ -28,7 +28,7 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
   - 832×1216 などの大きい画像は、半分のサイズで描いてから拡大して仕上げる二段階生成で、時間が約4割になる（Muse の実測で 1段階約7分 → v1.1 で 2分58秒〜3分15秒 → v1.2 で 2分09秒〜2分19秒）。v1.2 では `--vae-tiling` も不要になった。同じシードでも1段階とは構図が変わる
   - キャラLoRAを使うと以前（Q3）は約1.3倍かかった。WSL2（512×512）では上乗せがほぼなくなり、Muse の 832×1216 二段階生成では v1.1 の 200.4秒 → v1.2 で 184.7秒（-8%）になった
 - **ブラウザで描いて、見て、探せる WebUI**（`bash webui.sh`。追加のインストールは不要。詳しくは [docs/webui.md](docs/webui.md)）
-- **絵を 1 画素も変えずに、速く描く高速エンジン**（Ryzen AI Max+ 395 で約半分の時間。AVX-512 VNNI のある CPU 用。`bash tools/build_fast.sh` で一度ビルドする。詳しくは[下](#高速エンジンavx-512)）
+- **絵を 1 画素も変えずに、速く描く高速エンジン**（AVX-512 VNNI のある CPU 用。832×1216 の実測で、Muse は 15〜24%、Ryzen AI Max+ 395 は約 50% の短縮。`bash tools/build_fast.sh` で一度ビルドする。詳しくは[下](#高速エンジンavx-512)）
 - sd-scripts形式・ComfyUI形式のキャラLoRAを sd.cpp 形式に変換して適用可能（`tools/convert_lora.py`、手順は SKILL.md。WebUI では自動）
 - **LoRAなしで、参照画像1枚からキャラを再現**（[SnapRef](https://github.com/ArcAnima/SnapRef) v3 を sd.cpp に移植。`-r 画像 --snapref snapref_v3.safetensors`）。同じ参照画像の2枚目からは、保存した解析結果を使うので短くなる（Muse 実測：v1.2 832×1216 二段階で 3分45秒 → 3分11秒、v1.1 512×512 混雑時で 3分15秒 → 2分38秒）
 
@@ -43,6 +43,7 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
 
 - 足したものを使わなければ、本家と同じように動きます。`install.sh` は本家のままで、モデルも sd-cli も本家と同じものを取得します。本家で入れた `~/anima/` があれば、入れ直さずにそのまま使えます。
 - 足した部分は主に `webui/`、`tools/build_fast.sh`、`patches/fast_*.patch` です。本家の作者が作ったものではないので、これらについて本家に問い合わせないでください。
+- 高速エンジンと ComfyUI 形式の LoRA への対応は、本家にも提案しています（[PR #2](https://github.com/sepiablue-ai/anima-cpu/pull/2)）。
 - このページにある Muse と WSL2 の実測は、本家によるものです。
 
 ## v1.1 と v1.2 の比較（832×1216 二段階生成、Muse 実測、2026-12-27）
@@ -152,21 +153,27 @@ bash ~/anima-cpu/webui.sh --lan
 bash ~/anima-cpu/tools/build_fast.sh
 ```
 
-AVX-512 VNNI のある CPU（AMD Zen 4 / Zen 5、Intel Ice Lake や Cascade Lake 以降のサーバー用など）で使えます。描く絵は配布版の sd-cli と **1 画素も変わりません**。時間は、AVX-512 BF16 もある CPU（Zen 4 / Zen 5、Cooper Lake など）で約半分、BF16 のない CPU（Ice Lake、Cascade Lake など）で約 7 割です。
+AVX-512 VNNI のある CPU（AMD Zen 4 / Zen 5、Intel Ice Lake や Cascade Lake 以降のサーバー用など）で使えます。描く絵は配布版の sd-cli と **1 画素も変わりません**。どれだけ速くなるかは、CPU と混み具合で変わります。
 
-AMD Ryzen AI Max+ 395（16 コア、電力 54 W の設定）、2026-12-29 の実測。`sd-cli` の起動から保存まで、新旧を交互に 3 回ずつ、毎回 8 秒休ませた中央値:
+2026-12-29 の実測（Muse は本家の作者によるもの）:
 
-| 条件 | 配布版（`bin-lowmem`） | 高速（`bin-fast`） | |
+| 条件 | 配布版（`bin-lowmem`） | 高速（`bin-fast`） | 短縮 |
 |---|---:|---:|---:|
-| 512×512・4ステップ | 5.09秒 | **2.52秒** | 2.0倍 |
-| 832×1216・二段階生成 | 11.14秒 | **5.52秒** | 2.0倍 |
-| 512×512・キャラLoRA | 7.47秒 | **3.24秒** | 2.3倍 |
-| 832×1216・二段階生成・キャラLoRA | 13.86秒 | **6.74秒** | 2.1倍 |
-| 512×512・SnapRef（2枚目から） | 6.97秒 | **3.10秒** | 2.2倍 |
-| 専有メモリの最大（512×512／832×1216／SnapRef） | 219／518／725 MB | 172／495／194 MB | |
+| Muse、832×1216・t2i | 154.5秒 | **116.8秒** | -24% |
+| Muse、832×1216・キャラLoRA | 151.5秒 | **128.7秒** | -15% |
+| Muse、832×1216・SnapRef | 218.7秒 | **167.1秒** | -24% |
+| Ryzen、512×512・4ステップ | 5.09秒 | **2.52秒** | -50% |
+| Ryzen、832×1216・二段階生成 | 11.14秒 | **5.52秒** | -50% |
+| Ryzen、512×512・キャラLoRA | 7.47秒 | **3.24秒** | -57% |
+| Ryzen、832×1216・二段階生成・キャラLoRA | 13.86秒 | **6.74秒** | -51% |
+| Ryzen、512×512・SnapRef（2枚目から） | 6.97秒 | **3.10秒** | -56% |
+
+Muse は共有 CPU なので、時間は毎回変わります。Ryzen は AI Max+ 395（16 コア、電力 54 W の設定）で、`sd-cli` の起動から保存まで、新旧を交互に 3 回ずつ、毎回 8 秒休ませた中央値です。
+
+Ryzen での専有メモリの最大は、512×512 で 219 → 172 MB、832×1216 で 518 → 495 MB、SnapRef で 725 → 194 MB でした。AVX-512 BF16 のない CPU（Ice Lake、Cascade Lake など）では短縮が小さくなり、この Ryzen の上の仮想マシンでは約 3 割でした。
 
 - WebUI は自動でこちらを使う（設定 → エンジン → 描くエンジン で「標準」に戻せる）。コマンドラインでは `bin-lowmem/sd-cli` の代わりに `bin-fast/sd-cli` を使う。オプションは同じ。
-- ビルドは一度だけで、2〜15分（上の CPU で 2分40秒）。`git`・`cmake`・`g++`、3.5 GB の空きメモリ、約 1 GB のディスクの空き（`~/.cache/anima-cpu/fast`。終わったら消してよい）が必要。ソースは GitHub の決まったコミットから取る。sudo は使わない。CPU が対応していなければ、何も入れずにそう表示する。
+- ビルドは一度だけで、2〜15分（上の Ryzen で 2分40秒）。`git`・`cmake`・`g++`、3.5 GB の空きメモリ、約 1 GB のディスクの空き（`~/.cache/anima-cpu/fast`。終わったら消してよい）が必要。ソースは GitHub の決まったコミットから取る。sudo は使わない。CPU が対応していなければ、何も入れずにそう表示する。
 - 最後に同じ絵を新旧で描いて比べ、結果を表示する。`bin-lowmem/` には触らない。やめるときは `~/anima/bin-fast` を消すだけでよい。
 - 確かめたこと: 大きさ・ステップ数・CFG・LoRA・下絵・SnapRef などを変えた 55 通りで、すべての画素が一致。仕組みと計測の詳細は [docs/benchmarks.md](docs/benchmarks.md#the-fast-engine-bin-fast-2026-12-29)（英語）。
 
@@ -187,8 +194,9 @@ AMD Ryzen AI Max+ 395（16 コア、電力 54 W の設定）、2026-12-29 の実
 | AVX-512 のない CPU: Zen 3 | ビルドは何も入れずに終わり、WebUI は配布版で描く |
 | GCC 11〜15（Ubuntu 22.04 / 24.04、Debian 12 / 13、Fedora 43） | どれでもビルドでき、LoRA や SnapRef を含む 6 種類の絵が全画素一致 |
 | 混んでいるパソコン、使えるコアを絞ったコンテナ、混んだホストの上の VM | 配布版より速いまま（5〜7 割の時間） |
+| Muse の VM（本家の作者による確認） | 同じ絵のまま、832×1216 が 15〜24% 短縮 |
 
-CPU の種類は、Ryzen AI Max+ 395 の上の仮想マシンで切り替えたものです。ほかの CPU の実機と Muse では、まだ試していません。
+CPU の種類は、Ryzen AI Max+ 395 の上の仮想マシンで切り替えたものです。Muse と Ryzen AI Max+ 395 のほかの実機では、まだ試していません。
 
 ## 生成のしかた（コマンドライン）
 
@@ -234,6 +242,7 @@ Animaは CircleStone Labs Non-Commercial License。モデルと派生物（LoRA�
 ## 状態
 
 - **Muse の VM（2026-12-27、v1.2、公開版の Q4_K_M）:** 新規導入（`install.sh --snapref`）、512×512（1分16秒、専有メモリ最大 205 MiB）、832×1216 二段階生成（t2i 2分09秒〜2分19秒・専有メモリ最大 477 MiB、キャラLoRA 3分05秒、SnapRef キャッシュあり 3分11秒）を AMD EPYC 9D25（`zen4`）で確認済み。Intel Xeon Platinum 8321HC（`cooperlake`）ホストでも二段階生成・キャラLoRA・SnapRef の完走を確認済み。
+- **Muse の VM（2026-12-29、高速エンジン、本家の作者による確認）:** 832×1216 の t2i・キャラLoRA・SnapRef で、配布版と同じ絵のまま 15〜24% 短縮。
 - **AMD Ryzen AI Max+ 395（Ubuntu 24.04、2026-12-29）:** WebUI と高速エンジンを確認済み。
 - **WSL2（Ubuntu 24.04、v1.2）:** 512×512、832×1216 二段階生成、キャラLoRA、SnapRef、オフライン導入を Anima base の Q4 で確認済み。
 
@@ -242,7 +251,7 @@ Animaは CircleStone Labs Non-Commercial License。モデルと派生物（LoRA�
 ### 未リリース
 
 - WebUI を追加（`webui.sh`、[docs/webui.md](docs/webui.md)）
-- 高速エンジンを追加（`tools/build_fast.sh`）。AVX-512 VNNI のある CPU で、絵を 1 画素も変えずに速く描く（Ryzen AI Max+ 395 で約半分の時間）
+- 高速エンジンを追加（`tools/build_fast.sh`）。AVX-512 VNNI のある CPU で、絵を 1 画素も変えずに速く描く（832×1216 の実測で、Muse は 15〜24%、Ryzen AI Max+ 395 は約 50% の短縮）
 - `tools/convert_lora.py` が ComfyUI 形式の LoRA にも対応。`--auto` を付けると、必要なときだけ変換し、2 回目からは変換済みのファイルを自動で見つけて使う。変換のメモリを削減（132 MB の LoRA で 142 → 17 MB）
 
 ### v1.2（2026-12-27）
