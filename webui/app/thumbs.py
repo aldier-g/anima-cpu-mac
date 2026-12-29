@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import meta
 from .config import Config
-from .engine import child_setup
+from .engine import child_command, child_setup
 from .httpd import log
 
 SIDE = 360  # the shorter side
@@ -95,7 +95,7 @@ class Thumbs:
             script = Path(tmp, "thumbs.dgl")
             script.write_text(_SCRIPT % (listed, SIDE), encoding="utf-8")
             proc = await asyncio.create_subprocess_exec(
-                str(self.config.bin / "sd-cli"), "-M", "dgl", "--script", str(script), "--log-level", "error", cwd=tmp,
+                *child_command((str(self.config.bin / "sd-cli"), "-M", "dgl", "--script", str(script), "--log-level", "error"), 10), cwd=tmp,
                 stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
                 preexec_fn=child_setup(10, idle=True))
             err = (await proc.communicate())[1]
