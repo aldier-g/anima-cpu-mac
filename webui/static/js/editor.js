@@ -54,6 +54,7 @@ export function promptBox({ value, placeholder, label, small = false }) {
       tag = words(tag).filter((part) => !existing.includes(part)).join(', ');
     }
     put(k.start, end, tag && tag + (/^\s*[,|})]/.test(rest) ? '' : ', '));
+    if (item.tag.includes(',')) remember(value, words(tag));
     return close();
   }
   async function offer() {
@@ -184,6 +185,27 @@ function word(raw) {
 }
 export const words = (text) => pieces(text).flat().map(word).filter(Boolean);
 export const hasTag = (list, tag) => words(tag).every((part) => list.includes(part));
+
+// The signature hairstyles that a set, not the user, put into a prompt. One that was edited, weighted,
+// repeated or taken out since belongs to the user from then on, also when it is written again.
+const SIGNATURE = ['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair'];
+const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
+const bySets = new WeakMap();              // the signal of a prompt: a Set of words
+function forget(value) {
+  const mine = bySets.get(value);
+  for (const w of mine || []) if (written(value.peek(), w) !== w) mine.delete(w);
+  return mine || new Set();
+}
+function remember(value, added) {
+  const hair = added.filter((w) => SIGNATURE.includes(w));
+  if (!hair.length) return;
+  if (!bySets.has(value)) {
+    bySets.set(value, new Set());
+    effect(() => { value.v; forget(value); });
+  }
+  for (const w of hair) bySets.get(value).add(w);
+}
+
 export function toggleTag(value, tag) {
   const text = value.peek();
   const list = words(text);
@@ -191,21 +213,21 @@ export function toggleTag(value, tag) {
   if (!parts.size) return;
   const missing = [...parts].filter((part) => !list.includes(part));
   if (missing.length) {
-    // A chosen hairstyle replaces a bundle's signature hairstyle (fixed traits stay).
-    const SIGNATURE = ['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair'];
-    const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
+    // A chosen hairstyle replaces the signature hairstyle of a set, never one the user wrote.
     let base = text.replace(/[\s,]+$/, '');
-    if (parts.size === 1 && HAIR.test([...parts][0])) {
-      base = without(base, new Set(SIGNATURE.filter((w) => !parts.has(w)))).replace(/[\s,]+$/, '');
-    }
+    if (parts.size === 1 && HAIR.test(missing[0])) base = without(base, forget(value)).replace(/[\s,]+$/, '');
     value.v = [base, ...missing].filter(Boolean).join(', ');
+    if (parts.size > 1) remember(value, missing);
     return;
   }
-  // Keep shared words while another complete set is still selected.
+  // Keep shared words while another complete set is still selected. A set is an entry of several words;
+  // one that lies wholly inside this set was not necessarily chosen, and goes with it.
   if (parts.size > 1) {
+    const whole = new Set(parts);
     for (const item of tags.list) {
-      if (item.tag !== tag && item.group.endsWith('束') && hasTag(list, item.tag)) {
-        for (const part of words(item.tag)) parts.delete(part);
+      const other = words(item.tag);
+      if (other.length > 1 && other.some((part) => !whole.has(part)) && hasTag(list, item.tag)) {
+        for (const part of other) parts.delete(part);
       }
     }
   }
