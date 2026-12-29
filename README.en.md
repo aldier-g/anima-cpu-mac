@@ -4,6 +4,8 @@
 
 **Version: v1.3** ([changes](#changes); not related to the number of the model, Anima Turbo v1.1)
 
+> This repository is a **fork** of [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) ("the original" below). It adds a WebUI to v1.3 of the original → [What this fork adds](#what-this-fork-adds)
+
 Steps and scripts for generating Anima illustrations on a CPU-only machine without a GPU (such as a Muse VM with about 1.1 GB of free memory).
 
 This is an unofficial project, not affiliated with Anima's developer (CircleStone Labs), stable-diffusion.cpp or SnapRef.
@@ -98,15 +100,30 @@ From left: the reference picture, with SnapRef, without SnapRef (same prompt and
 - The port gives the same results as the official SnapRef node for ComfyUI: with the same model and seed, ComfyUI and sd.cpp differ as little as they do without SnapRef (PSNR 35.1 dB). Details in [docs/benchmarks.md](docs/benchmarks.md).
 - The pixels are exactly as sd-cli wrote them; only the generation info embedded in the PNG was removed.
 
+## What this fork adds
+
+| | The original, v1.3 | This fork |
+|---|---|---|
+| Drawing on the command line (`install.sh`, models, sd-cli) | yes | the same |
+| [The fast engine](#the-fast-engine-avx-512) (for CPUs with AVX-512 VNNI) | yes | the same |
+| Converting LoRAs in the ComfyUI format | yes | the same |
+| [WebUI](#webui) | proposed ([PR #3](https://github.com/sepiablue-ai/anima-cpu/pull/3)) | yes |
+
+- Without the WebUI, everything works as in the original. `install.sh` is that of the original and fetches the same models and the same sd-cli. An `~/anima/` installed with the original can be used as it is.
+- What is added is `webui/`, `webui.sh` and `docs/webui*.md`. The author of the original did not make them: please do not ask there about the WebUI.
+- The fast engine and the support for LoRAs in the ComfyUI format were proposed from this fork and are part of the original since v1.3 ([PR #2](https://github.com/sepiablue-ai/anima-cpu/pull/2)).
+- The times on Muse and WSL2 on this page were measured by the original.
+
 ## Installation
 
 For Linux x86_64. Requires `curl`, `sha256sum`, and either `unzip` or `python3` to extract the zip. The released sd-cli runs with glibc 2.38 or later (Ubuntu 24.04, Debian 13 and others); it does not start on Ubuntu 22.04 or Debian 12.
 
 ```sh
-git clone --depth 1 https://github.com/sepiablue-ai/anima-cpu ~/anima-cpu
+git clone --depth 1 https://github.com/robustonian/anima-cpu ~/anima-cpu
 bash ~/anima-cpu/install.sh
 ```
 
+- If the original is already cloned in `~/anima-cpu`, clone this one into another folder (`~/anima/`, where the models are, can be shared).
 - Puts sd-cli (in `bin-lowmem/`) and the models in `~/anima/` (change with the `ANIMA_HOME` environment variable). About 2 GB in total. An earlier `bin/`, `bin-snapref/` and `anima-q3.gguf` are left alone.
 - Files in the repository's `assets/` are used instead of being downloaded (with the same SHA256 check).
 - Checks the SHA256 of every file. Safe to run any number of times: files already in place are not downloaded again, and an interrupted download resumes where it stopped.
@@ -181,6 +198,14 @@ The browser opens `http://127.0.0.1:7860/`. It runs on Python's standard library
 - Only the computer it runs on can open the page. With `--lan`, computers and phones in the same network can, too, at an address with a key that is printed at the start
 
 How to use it, and measurements: [docs/webui.en.md](docs/webui.en.md).
+
+### From other devices
+
+```sh
+bash ~/anima-cpu/webui.sh --lan
+```
+
+Open the address with a key that is printed at the start (`http://…:7860/?token=…`) once on a computer or phone in the same network; from then on it opens without `?token=…`, too. The computer that runs the WebUI does the drawing, so nothing has to be installed on the device. Without `--lan`, only that computer can open the page. More: [docs/webui.en.md](docs/webui.en.md#from-other-devices).
 
 ## Notes for Muse
 

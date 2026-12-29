@@ -27,7 +27,7 @@ seconds when nothing changed:
 
 ```sh
 if [ -d /home/hatch/anima-cpu/.git ]; then git -C /home/hatch/anima-cpu pull -q --ff-only
-elif [ ! -f /home/hatch/anima-cpu/install.sh ]; then git clone -q --depth 1 https://github.com/sepiablue-ai/anima-cpu /home/hatch/anima-cpu; fi
+elif [ ! -f /home/hatch/anima-cpu/install.sh ]; then git clone -q --depth 1 https://github.com/robustonian/anima-cpu /home/hatch/anima-cpu; fi
 bash /home/hatch/anima-cpu/install.sh
 ```
 

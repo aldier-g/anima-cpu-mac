@@ -4,6 +4,8 @@
 
 **バージョン: v1.3**（[変更履歴](#変更履歴)。モデルの Anima Turbo v1.1 とは別の番号）
 
+> このリポジトリは [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu)（以下「本家」）の **fork** です。本家の v1.3 に、WebUI を足しています → [本家との違い](#本家との違い)
+
 GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima のイラストを生成するための手順とスクリプトです。
 
 非公式のプロジェクトで、Anima の開発元（CircleStone Labs）、stable-diffusion.cpp、SnapRef とは関係ありません。
@@ -98,15 +100,30 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
 - 実装は ComfyUI の公式 SnapRef ノードと同じ結果になることを確認済み（同じモデル・シードで、ComfyUI と sd.cpp の差は SnapRef なしのときと同程度、PSNR 35.1 dB）。詳細は [docs/benchmarks.md](docs/benchmarks.md)。
 - 生成画像の画素は sd-cli が出力したまま。PNG に埋め込まれる生成情報だけを削除している。
 
+## 本家との違い
+
+| | 本家 v1.3 | この fork |
+|---|---|---|
+| コマンドラインで描く（`install.sh`、モデル、sd-cli） | あり | 同じ |
+| [高速エンジン](#高速エンジンavx-512)（AVX-512 VNNI のある CPU 用） | あり | 同じ |
+| ComfyUI 形式の LoRA の変換 | あり | 同じ |
+| [WebUI](#webui) | 提案中（[PR #3](https://github.com/sepiablue-ai/anima-cpu/pull/3)） | あり |
+
+- WebUI を使わなければ、本家と同じように動きます。`install.sh` は本家のままで、モデルも sd-cli も本家と同じものを取得します。本家で入れた `~/anima/` があれば、入れ直さずにそのまま使えます。
+- 足したのは `webui/`、`webui.sh`、`docs/webui*.md` です。本家の作者が作ったものではないので、WebUI について本家に問い合わせないでください。
+- 高速エンジンと ComfyUI 形式の LoRA への対応は、この fork から提案し、本家の v1.3 に取り込まれました（[PR #2](https://github.com/sepiablue-ai/anima-cpu/pull/2)）。
+- このページにある Muse と WSL2 の実測は、本家によるものです。
+
 ## インストール
 
 Linux x86_64 用。`curl` と `sha256sum`、zip 展開用に `unzip` か `python3` が必要。配布版の sd-cli は glibc 2.38 以降（Ubuntu 24.04、Debian 13 など）で動き、Ubuntu 22.04 や Debian 12 では起動しない。
 
 ```sh
-git clone --depth 1 https://github.com/sepiablue-ai/anima-cpu ~/anima-cpu
+git clone --depth 1 https://github.com/robustonian/anima-cpu ~/anima-cpu
 bash ~/anima-cpu/install.sh
 ```
 
+- 本家を `~/anima-cpu` に clone してある場合は、別のフォルダに clone する（モデルなどを置く `~/anima/` は共用できる）。
 - `~/anima/` に sd-cli（`bin-lowmem/`）とモデルを置く（保存先は環境変数 `ANIMA_HOME` で変更可）。合計約2GB。以前の `bin/`・`bin-snapref/`・`anima-q3.gguf` には触らない。
 - リポジトリの `assets/` にファイルがあれば、ダウンロードせずにそれを使う（SHA256 は同じように照合する）。
 - 全ファイルの SHA256 を照合する。何度実行してもよく、揃っているものは取り直さず、途中で切れたダウンロードは続きから取る。
@@ -181,6 +198,14 @@ bash ~/anima-cpu/webui.sh
 - 起動したパソコンからしか開けない。`--lan` を付けたときだけ、同じネットワークの PC やスマホからも、起動時に表示される鍵付きの URL で開ける
 
 使い方と実測は [docs/webui.md](docs/webui.md)。
+
+### ほかの端末から使う
+
+```sh
+bash ~/anima-cpu/webui.sh --lan
+```
+
+起動時に表示される鍵付きの URL（`http://…:7860/?token=…`）を、同じネットワークの PC やスマホで一度開く。次からは `?token=…` なしでも開ける。描くのは WebUI を動かしているパソコンなので、端末には何も入れない。`--lan` を付けなければ、そのパソコンからしか開けない。詳しくは [docs/webui.md](docs/webui.md#ほかの端末から使う)。
 
 ## Muse で使うときの注意
 
