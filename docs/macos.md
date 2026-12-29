@@ -23,7 +23,7 @@ If CMake is not on PATH, set `CMAKE_BIN` to the executable. For a different data
 directory, set `ANIMA_HOME` for both installation and launch. Use
 `bash install-macos.sh --build-only` to rebuild without model downloads, or
 `--models-only` to verify/download just the models. `--snapref` downloads the optional
-reference adapter (CLI generation verified; combined WebUI workflow pending).
+reference adapter (CLI and localhost WebUI generation verified).
 
 Stop the WebUI before reinstalling binaries. The installer verifies SHA-256 for every model, retains existing mismatching files rather than
 overwriting them, and preserves previous binaries during an engine upgrade. Model weights and
@@ -149,4 +149,14 @@ Tested: native build, local WebUI, authenticated home-LAN access, standard 512×
 TAE decode up to 1024×1024. The last is **decode-only**, not a 1024×1024 generation benchmark.
 The fixed 832×1216 two-stage TAE profile is now tested in the experimental
 integration branch; see [the upstream-settings benchmark](macos-upstream-profile.md).
-Additional LoRA and SnapRef CLI checks on A18 Pro reproduced identical PNGs with and without the experimental optimizations. Other Mac configurations and the combined real WebUI workflow need separate validation. No claim is made to be the fastest Mac implementation.
+Additional LoRA and SnapRef CLI checks on A18 Pro reproduced identical PNGs with and without the experimental optimizations. Other Mac configurations remain unverified. No claim is made to be the fastest Mac implementation.
+
+The subsequent integrated clean build with pinned libwebp verified all five
+model checksums and passed 40 WebUI regression tests. Six real localhost
+WebUI jobs completed: ordinary 832×1216 two-stage generation, LoRA (840/840
+tensors applied), cold and warm SnapRef, return to ordinary generation,
+and WebP output. All six gallery thumbnails were generated and retrieved.
+Mode-specific phase mapping was observed for ordinary/LoRA and absent
+for SnapRef. Wide GEMM shader-validation, 832×1216 TAE raw-tensor equality,
+phase weight reload, and the separate ESRGAN CLI regression also passed.
+The existing user installation was not used for these tests.
