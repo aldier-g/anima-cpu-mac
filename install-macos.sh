@@ -18,8 +18,8 @@ mkdir -p "$ANIMA_HOME" "$ANIMA_HOME/loras" "$ANIMA_HOME/outputs" "$ANIMA_HOME/we
 if [[ ! -e "$ANIMA_HOME/webui/settings.json" ]]; then
   (umask 077; set -o noclobber; printf '%s\n' '{"monitor":false,"threads":4,"keep_alive":0,"format":"png"}' > "$ANIMA_HOME/webui/settings.json")
 fi
+if [[ "$MODE" == build ]]; then exec bash "$ROOT/tools/build_macos.sh"; fi
 if [[ "$MODE" != models ]]; then bash "$ROOT/tools/build_macos.sh"; fi
-if [[ "$MODE" == build ]]; then exit 0; fi
 command -v curl >/dev/null && command -v shasum >/dev/null || { echo "curl and shasum are required" >&2; exit 1; }
 fetch() {
   local name="$1" bytes="$2" sha="$3" url="$4"
@@ -53,4 +53,4 @@ snapref_v3.safetensors|763737160|bb386052eb97e8339c26711c05d297fbd5e7e555dedf29a
 SNAPREF
   fetch "$name" "$size" "$sha" "$url"
 fi
-printf 'Ready: %s\nStart: bash webui.sh\n' "$ANIMA_HOME"
+printf 'Ready: %s\nStart with the same ANIMA_HOME: bash webui.sh\n' "$ANIMA_HOME"

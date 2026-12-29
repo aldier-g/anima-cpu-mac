@@ -47,6 +47,8 @@ cp "$WORK/src/LICENSE" "$NEW/LICENSE"
 cp "$WORK/src/LICENSE-SnapRef" "$NEW/LICENSE-SnapRef"
 cp "$WORK/src/ggml/LICENSE" "$NEW/ggml-LICENSE"
 printf '%s\n' "$SD_COMMIT" > "$NEW/.source-revision"
+# v1.3 WebUI uses this marker to detect a newly installed engine.
+printf 'mac-metal-%s-%s\n' "${SD_COMMIT:0:12}" "$(date +%Y%m%d%H%M%S)" > "$NEW/.sd-tag"
 # Swap only the built engines; never remove models or generated media. Keep a rollback copy.
 BACKUP=""
 if [[ -e "$DEST/bin-lowmem" ]]; then
