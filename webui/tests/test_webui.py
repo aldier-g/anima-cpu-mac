@@ -86,6 +86,13 @@ class MetalEngine(Folder):
             self.assertEqual([snap[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "0", "0"])
             self.assertEqual(regular["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
             self.assertEqual(snap["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
+            for name in ("ANIMA_METAL_FA_Q16", "ANIMA_METAL_WIDE_MM_TAIL"):
+                self.assertEqual(regular[name], "auto")
+                self.assertEqual(snap[name], "0")
+                with patch.dict(os.environ, {name: "1"}):
+                    self.assertEqual(dict(e._key(ref)[1])[name], "1")
+                with patch.dict(os.environ, {name: "0"}):
+                    self.assertEqual(dict(e._key(None)[1])[name], "0")
             self.assertNotEqual(e._key(None), e._key(ref))
             with patch.dict(os.environ, {"ANIMA_METAL_WIDE_MM": "1", "ANIMA_METAL_TAE_BANDS": "0"}):
                 snap = dict(e._key(ref)[1])
@@ -94,10 +101,14 @@ class MetalEngine(Folder):
             with patch.dict(os.environ, {"ANIMA_VAE_CPU": "1"}):
                 self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_BANDS"], "0")
                 self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_FA_Q16"], "0")
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_WIDE_MM_TAIL"], "0")
             with patch.dict(os.environ, {"ANIMA_METAL_TAE_ENCODE_BANDS": "0"}):
                 self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
             with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "manual"}):
                 self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+                self.assertNotIn("ANIMA_METAL_FA_Q16", dict(e._key(None)[1]))
+                self.assertNotIn("ANIMA_METAL_WIDE_MM_TAIL", dict(e._key(None)[1]))
             cfg.values["model"] = "custom.gguf"
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
 
@@ -108,6 +119,8 @@ class MetalEngine(Folder):
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
             with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}):
                 self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_WIDE_MM"], "1")
+                for name in ("ANIMA_METAL_FA_Q16", "ANIMA_METAL_WIDE_MM_TAIL"):
+                    self.assertEqual(dict(e._key(None)[1])[name], "0")
         with patch.object(engine, "APPLE_SILICON", False), patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}, clear=True):
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
 

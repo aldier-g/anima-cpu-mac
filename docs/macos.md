@@ -100,11 +100,20 @@ the reference path cannot release its one-time weight mappings.
 | Text to image or LoRA | On | On | On | On |
 | SnapRef (with or without LoRA) | Off | On | On | Off |
 
-The full or CPU VAE route does not enable Metal TAE banding. The engine's
-existing eligibility guards still apply. Explicit individual environment
-flags take precedence, and changing the selected reference mode starts
-a new engine with the resolved environment (the WebUI already restarts
-when SnapRef settings change). CLI defaults are unchanged.
+The full or CPU VAE route does not enable Metal TAE banding. On the verified
+A18 Pro 8 GiB host only, ordinary and LoRA jobs using the tiny Metal VAE also
+select `auto` for Q16 Flash Attention and partial-tile wide GEMM. The
+individual GPU operations use the faster kernels only at query/activation
+lengths of 3952 or greater, subject to all existing guards. Small images
+and small first passes retain their previous kernels. SnapRef and the CPU
+or full VAE route retain the previous selection. See
+[adaptive profile measurements](metal-auto-profile.md).
+
+Explicit individual environment flags take precedence; `1` retains the
+previous experimental behavior, `0` disables it, and CLI defaults when
+unset are unchanged. Changing reference mode starts a new engine with
+the resolved environment (as before); image size does not require an
+engine restart.
 
 On other Apple Silicon hosts this profile is opt-in using
 `ANIMA_METAL_PROFILE=auto bash webui.sh`. To use only explicitly selected
@@ -112,7 +121,7 @@ flags on any Mac, set `ANIMA_METAL_PROFILE=manual`. For example, to disable
 all generation experiments:
 
 ```sh
-ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_TAE_ENCODE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 bash webui.sh
+ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_TAE_ENCODE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 ANIMA_METAL_FA_Q16=0 ANIMA_METAL_WIDE_MM_TAIL=0 bash webui.sh
 ```
 
 Linux and non-default model names retain their existing settings. Hardware
@@ -146,12 +155,12 @@ than speculative changes to matrix kernel tails.
 
 ## Experimental partial-tile GEMM
 
-The optional `ANIMA_METAL_WIDE_MM_TAIL=1` flag, together with
+The explicit `ANIMA_METAL_WIDE_MM_TAIL=1` flag, together with
 `ANIMA_METAL_WIDE_MM=1`, extends the wide matrix kernel to non-multiple
 N shapes. Same-machine ABBA runs showed a small CLI improvement
 (about 2–4%) with byte-identical images. See
-[partial N tile experiment](metal-wide-tail.md). It is not enabled by
-default.
+[partial N tile experiment](metal-wide-tail.md). The verified A18 Pro
+WebUI profile selects the narrower `auto` mode described above.
 
 ## High-resolution Anima refine
 

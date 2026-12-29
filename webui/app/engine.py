@@ -103,7 +103,10 @@ def metal_profile(snapref: bool, tiny_metal: bool, model: str) -> dict:
     profile = os.environ.get("ANIMA_METAL_PROFILE")
     if not (profile == "auto" or (profile is None and verified_metal_host())):
         return {}
+    fast_auto = "auto" if tiny_metal and not snapref and verified_metal_host() else "0"
     defaults = {
+        "ANIMA_METAL_FA_Q16": fast_auto,
+        "ANIMA_METAL_WIDE_MM_TAIL": fast_auto,
         "ANIMA_METAL_TAE_BANDS": "1" if tiny_metal else "0",
         "ANIMA_METAL_TAE_ENCODE_BANDS": "1" if tiny_metal else "0",
         "ANIMA_METAL_WIDE_MM": "0" if snapref else "1",
