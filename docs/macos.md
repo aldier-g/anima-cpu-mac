@@ -23,7 +23,7 @@ If CMake is not on PATH, set `CMAKE_BIN` to the executable. For a different data
 directory, set `ANIMA_HOME` for both installation and launch. Use
 `bash install-macos.sh --build-only` to rebuild without model downloads, or
 `--models-only` to verify/download just the models. `--snapref` downloads the optional
-reference adapter, whose complete Mac workflow remains unverified.
+reference adapter (CLI generation verified; combined WebUI workflow pending).
 
 Stop the WebUI before reinstalling binaries. The installer verifies SHA-256 for every model, retains existing mismatching files rather than
 overwriting them, and preserves previous binaries during an engine upgrade. Model weights and
@@ -62,7 +62,64 @@ to the public Internet or share the token. The address above is an example, not 
   upstream anima-cpu v1.3 (the AVX-512 VNNI kernels are not part of this Mac build).
 - Added Darwin compile support to the SnapRef cache guards, based on
   [upstream issue #1](https://github.com/sepiablue-ai/anima-cpu/issues/1).
-  End-to-end SnapRef/LoRA validation is still outstanding.
+  CLI generation with LoRA and SnapRef (cold/cache hit) has been checked on A18 Pro.
+
+## Metal optimization profile
+
+On the tested Apple A18 Pro with 8 GiB RAM, the Python WebUI automatically
+selects the following experimental flags when using the default Anima Q4
+model. Tiny Metal VAE banding is enabled for both paths; the original
+kernel and whole-file weight mapping are retained for SnapRef because
+the reference path cannot release its one-time weight mappings.
+
+| Generation | Wide GEMM | Banded TAE | Phase mmap |
+|---|---|---|---|
+| Text to image or LoRA | On | On | On |
+| SnapRef (with or without LoRA) | Off | On | Off |
+
+The full or CPU VAE route does not enable Metal TAE banding. The engine's
+existing eligibility guards still apply. Explicit individual environment
+flags take precedence, and changing the selected reference mode starts
+a new engine with the resolved environment (the WebUI already restarts
+when SnapRef settings change). CLI defaults are unchanged.
+
+On other Apple Silicon hosts this profile is opt-in using
+`ANIMA_METAL_PROFILE=auto bash webui.sh`. To use only explicitly selected
+flags on any Mac, set `ANIMA_METAL_PROFILE=manual`. For example, to disable
+all three experiments:
+
+```sh
+ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 bash webui.sh
+```
+
+Linux and non-default model names retain their existing settings. Hardware
+detection fails closed if macOS does not expose the CPU or memory value.
+The profiles are conservative selections based on measured output equality
+and workspace savings, not a guarantee of faster generation.
+
+### SnapRef CLI ablation on A18 Pro
+
+Same reference and prompt within each comparison, 832×1216 two-stage,
+4+1 steps, Euler/beta, CFG 1, seed 42, Q8_0 reference adapter. Reference
+and generated images are not distributed; these are exploratory local
+measurements, not a public reproducibility fixture.
+
+| Flags (wide / bands / phase) | Cold (s) | Cached (s) |
+|---|---:|---:|
+| 0 / 0 / 0 | 45.07, 50.26 | 42.87, 43.29 |
+| 0 / 1 / 0 | 48.68, 47.20 | 44.11, 40.34 |
+| 1 / 1 / 0 | 48.63 | 45.62 |
+| 0 / 1 / 1 | 47.89 | 43.49 |
+| 1 / 1 / 1 | 47.83 | 43.27 |
+
+All 14 PNGs and all seven adapter cache files were byte-identical.
+Banded TAE reduced decode workspace from 2223 to 391.57 MiB (82.4%).
+The ordinary and band-only timing ranges overlap: cold averages 47.67
+vs 47.94 s, cached averages 43.08 vs 42.23 s. No repeatable speedup is
+claimed for wide or phase in this SnapRef profile. Two independent AI
+reviews agreed that the phase release is disabled for reference use and
+that the timing differences warrant conservative flag selection rather
+than speculative changes to matrix kernel tails.
 
 ## Reproducing the measurements
 
@@ -93,4 +150,4 @@ Tested: native build, local WebUI, authenticated home-LAN access, standard 512×
 TAE decode up to 1024×1024. The last is **decode-only**, not a 1024×1024 generation benchmark.
 The fixed 832×1216 two-stage TAE profile is now tested in the experimental
 integration branch; see [the upstream-settings benchmark](macos-upstream-profile.md).
-SnapRef, LoRA and other Mac configurations need separate testing. No claim is made to be the fastest Mac implementation.
+Additional LoRA and SnapRef CLI checks on A18 Pro reproduced identical PNGs with and without the experimental optimizations. Other Mac configurations and the combined real WebUI workflow need separate validation. No claim is made to be the fastest Mac implementation.

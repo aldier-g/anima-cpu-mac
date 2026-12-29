@@ -55,7 +55,7 @@ ANIMA_HOME=~/anima bash tools/benchmark_macos_upstream_profile.sh
 python3 tools/test_metal_tae_bands.py --home ~/anima --size 832x1216 --seed 42 --threads 2
 ```
 
-The experimental flags remain off by default. Other machines, LoRA, and
-SnapRef on macOS are still unverified. This is a local integration of the
-three independently developed experiments, not a change to any published
-default.
+The CLI experimental flags remain off by default. For the tested MacBook
+Neo, the WebUI selects a profile based on the generation mode (see
+[the Mac guide](macos.md#metal-optimization-profile)). Other hardware remains
+unverified. This comparison concerns ordinary text-to-image only.
