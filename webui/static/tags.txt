@@ -1,3 +1,7 @@
+# キャラセット
+black hair, blue eyes, wavy hair|黒髪のウェーブ
+brown hair, green eyes, high ponytail|茶髪のポニーテール
+
 # 人物
 1girl|女の子1人,おんなのこ,少女,女性
 1boy|男の子1人,おとこのこ,少年,男性
@@ -452,6 +456,149 @@ bicycle|自転車,じてんしゃ
 motorcycle|バイク
 car|車,くるま
 train|電車,でんしゃ
+top hat|シルクハット
+sun hat|日よけ帽子,ひよけぼうし
+santa hat|サンタ帽
+nurse cap|ナースキャップ
+peaked cap|軍帽,制帽,せいぼう
+hard hat|工事用ヘルメット,安全帽,あんぜんぼう
+helmet|兜,かぶと,ヘルメット
+hair stick|かんざし,簪
+comb|くし,櫛
+hairbrush|ヘアブラシ
+hair dryer|ドライヤー
+hand mirror|手鏡,てかがみ
+mirror|鏡,かがみ
+lipstick tube|口紅,くちべに
+perfume bottle|香水瓶,こうすい
+nail polish|マニキュア
+goggles|ゴーグル
+monocle|片眼鏡,モノクル
+brooch|ブローチ
+pendant|ペンダント
+locket|ロケットペンダント
+anklet|アンクレット
+wristwatch|腕時計,うでどけい
+pocket watch|懐中時計,かいちゅうどけい
+fox mask|狐面,きつねのおめん
+gas mask|ガスマスク
+veil|ベール
+belt|ベルト
+handbag|ハンドバッグ
+shoulder bag|ショルダーバッグ
+tote bag|トートバッグ
+school bag|通学かばん,スクールバッグ
+randoseru|ランドセル
+suitcase|スーツケース,旅行かばん
+briefcase|書類かばん,ブリーフケース
+shopping bag|買い物袋,かいものぶくろ
+paper bag|紙袋,かみぶくろ
+plastic bag|ビニール袋,レジ袋
+wallet|財布,さいふ
+basket|かご,バスケット
+box|箱,はこ
+cardboard box|段ボール箱,だんぼーる
+treasure chest|宝箱,たからばこ
+key|鍵,かぎ
+keychain|キーホルダー
+padlock|南京錠,なんきんじょう
+chain|鎖,くさり
+rope|縄,ロープ,なわ
+bell|鈴,ベル,すず
+coin|硬貨,コイン,こうか
+money|お金,おかね
+handkerchief|ハンカチ
+towel|タオル
+parasol|日傘,ひがさ
+hand fan|うちわ,手持ち扇
+electric fan|扇風機,せんぷうき
+notebook|ノート,帳面
+pencil|鉛筆,えんぴつ
+mechanical pencil|シャープペンシル,シャーペン
+fountain pen|万年筆,まんねんひつ
+quill|羽根ペン,はねぺん
+calligraphy brush|筆,ふで,毛筆
+eraser|消しゴム,けしごむ
+ruler|定規,じょうぎ
+scissors|はさみ,ハサミ
+stapler|ホチキス
+pencil case|筆箱,ふでばこ
+crayon|クレヨン
+palette|パレット
+easel|イーゼル,画架
+canvas (object)|キャンバス
+sketchbook|スケッチブック
+envelope|封筒,ふうとう
+letter|手紙,てがみ
+postcard|はがき,葉書
+newspaper|新聞,しんぶん
+magazine|雑誌,ざっし
+map|地図,ちず
+scroll|巻物,まきもの
+clipboard|クリップボード
+calendar|カレンダー
+photo (object)|写真,しゃしん
+picture frame|額縁,がくぶち,写真立て
+globe|地球儀,ちきゅうぎ
+compass|方位磁石,コンパス,羅針盤
+telescope|望遠鏡,ぼうえんきょう
+binoculars|双眼鏡,そうがんきょう
+magnifying glass|虫眼鏡,むしめがね,ルーペ
+microscope|顕微鏡,けんびきょう
+test tube|試験管,しけんかん
+flask|フラスコ
+stethoscope|聴診器,ちょうしんき
+syringe|注射器,ちゅうしゃき
+bandages|包帯,ほうたい
+bandaid|絆創膏,ばんそうこう
+clock|時計,とけい
+alarm clock|目覚まし時計,めざましどけい
+hourglass|砂時計,すなどけい
+television|テレビ
+computer|パソコン,コンピューター
+monitor|モニター,画面
+keyboard (computer)|キーボード
+mouse (computer)|マウス
+tablet pc|タブレット
+cellphone|携帯電話,ガラケー,けいたいでんわ
+game controller|ゲームコントローラー
+handheld game console|携帯ゲーム機
+earphones|イヤホン
+radio|ラジオ
+flashlight|懐中電灯,かいちゅうでんとう
+lamp|ランプ,照明
+chandelier|シャンデリア
+bass guitar|ベース,ベースギター
+acoustic guitar|アコースティックギター,アコギ
+drum set|ドラムセット
+flute|フルート,横笛
+trumpet|トランペット
+saxophone|サックス
+cello|チェロ
+harp|ハープ,竪琴
+shamisen|三味線,しゃみせん
+tambourine|タンバリン
+music box|オルゴール
+sheet music|楽譜,がくふ
+dagger|短剣,たんけん
+spear|槍,やり
+axe|斧,おの
+scythe|大鎌,おおがま
+hammer|金槌,ハンマー,かなづち
+arrow (projectile)|矢,や
+quiver|矢筒,やづつ
+crystal ball|水晶玉,すいしょうだま
+broom|ほうき,箒
+bucket|バケツ
+watering can|じょうろ
+potted plant|鉢植え,はちうえ,観葉植物
+vase|花瓶,かびん
+pillow|枕,まくら
+cushion|クッション
+blanket|毛布,もうふ,ブランケット
+doll|人形,にんぎょう
+pinwheel|風車,かざぐるま
+kite|凧,たこ
 # 場所
 indoors|室内,しつない
 outdoors|屋外,おくがい
@@ -529,6 +676,96 @@ spaceship|宇宙船
 fantasy|ファンタジー,幻想
 steampunk|スチームパンク
 post-apocalypse|終末世界
+hallway|廊下,ろうか
+infirmary|保健室,ほけんしつ
+gym|体育館,たいいくかん
+locker room|更衣室,ロッカールーム
+pool|プール
+schoolyard|校庭,こうてい,グラウンド
+school gate|校門,こうもん
+clubroom|部室,ぶしつ
+laboratory|研究室,実験室,じっけんしつ
+hospital|病院,びょういん
+hospital room|病室,びょうしつ
+dining room|食堂,ダイニング,しょくどう
+closet|クローゼット,押し入れ
+attic|屋根裏部屋,やねうら
+basement|地下室,ちかしつ
+greenhouse|温室,おんしつ
+veranda|広縁,テラス
+porch|玄関ポーチ
+genkan|玄関,げんかん
+doorway|戸口,出入口,とぐち
+fireplace|暖炉,だんろ
+bathtub|浴槽,バスタブ,湯船
+sento|銭湯,せんとう
+ryokan|旅館,りょかん
+hotel room|ホテルの部屋,客室
+museum|博物館,はくぶつかん
+art gallery|美術館,画廊,びじゅつかん
+theater|劇場,げきじょう
+movie theater|映画館,えいがかん
+recording studio|録音スタジオ
+bakery|パン屋,ベーカリー
+flower shop|花屋,はなや
+candy store|駄菓子屋,お菓子屋,だがしや
+clothes shop|服屋,ふくや,洋服店
+supermarket|スーパー,スーパーマーケット
+market|市場,いちば
+market stall|露店,ろてん
+shopping mall|ショッピングモール
+shopping district|商店街,しょうてんがい
+izakaya|居酒屋,いざかや
+casino|カジノ
+airport|空港,くうこう
+airplane interior|飛行機の中,機内
+bus stop|バス停,ばすてい
+bus interior|バスの中
+car interior|車の中,しゃない
+subway station|地下鉄の駅,ちかてつ
+train station platform|駅のホーム
+railroad tracks|線路,せんろ
+railroad crossing|踏切,ふみきり
+road|道路,どうろ
+crosswalk|横断歩道,おうだんほどう
+intersection|交差点,こうさてん
+sidewalk|歩道,ほどう
+highway|高速道路,こうそくどうろ
+tunnel|トンネル
+parking lot|駐車場,ちゅうしゃじょう
+gas station|ガソリンスタンド
+construction site|工事現場,こうじげんば
+factory|工場,こうじょう
+warehouse|倉庫,そうこ
+skyscraper|超高層ビル,ちょうこうそうびる
+tower|塔,とう,タワー
+clock tower|時計塔,とけいとう
+windmill|風車小屋,ふうしゃ
+playground|遊び場,児童公園,あそびば
+swing|ブランコ
+sandbox|砂場,すなば
+fountain|噴水,ふんすい
+gazebo|東屋,あずまや
+village|村,むら
+farm|農場,牧場,のうじょう
+rice paddy|田んぼ,水田,たんぼ
+wheat field|麦畑,むぎばたけ
+orchard|果樹園,かじゅえん
+bamboo forest|竹林,ちくりん
+jungle|密林,ジャングル,みつりん
+swamp|沼,ぬま,湿地
+pond|池,いけ
+stream|小川,おがわ
+hill|丘,おか
+cliff|崖,がけ
+canyon|峡谷,きょうこく
+volcano|火山,かざん
+glacier|氷河,ひょうが
+oasis|オアシス
+pier|桟橋,さんばし
+graveyard|墓地,ぼち,お墓
+dungeon|地下牢,ダンジョン
+throne room|玉座の間,ぎょくざのま
 # 光・天気
 day|昼,ひる,日中
 night|夜,よる
@@ -633,7 +870,7 @@ comic|漫画風,コマ割り
 game cg|ゲームCG風
 concept art|コンセプトアート
 isometric|アイソメトリック
-# 生き物・食べ物
+# 生き物
 cat|猫,ねこ
 black cat|黒猫,くろねこ
 dog|犬,いぬ
@@ -654,6 +891,94 @@ wolf|狼,おおかみ
 horse|馬,うま
 bear|熊,くま
 hamster|ハムスター
+kitten|子猫,こねこ
+white cat|白猫,しろねこ
+calico|三毛猫,みけねこ
+puppy|子犬,こいぬ
+corgi|コーギー
+golden retriever|ゴールデンレトリバー
+pomeranian (dog)|ポメラニアン
+husky|ハスキー
+poodle|プードル
+dachshund|ダックスフント
+mouse (animal)|ねずみ,鼠
+squirrel|リス
+chipmunk|シマリス
+guinea pig|モルモット
+hedgehog|ハリネズミ
+ferret|フェレット
+otter|カワウソ
+raccoon|アライグマ
+tanuki|たぬき,狸
+red panda|レッサーパンダ
+panda|パンダ
+polar bear|白熊,しろくま,ホッキョクグマ
+koala|コアラ
+kangaroo|カンガルー
+sloth (animal)|ナマケモノ
+monkey|猿,さる
+gorilla|ゴリラ
+lion|ライオン,獅子
+tiger|虎,とら
+white tiger|白虎,びゃっこ
+leopard|豹,ひょう
+cheetah|チーター
+elephant|象,ぞう
+giraffe|キリン
+zebra|シマウマ
+rhinoceros|サイ
+hippopotamus|カバ
+deer|鹿,しか
+reindeer|トナカイ
+sheep|羊,ひつじ
+goat|ヤギ,山羊
+cow|牛,うし
+pig|豚,ぶた
+boar|猪,いのしし
+camel|ラクダ
+alpaca|アルパカ
+capybara|カピバラ
+bat (animal)|コウモリ
+chicken|鶏,にわとり
+chick|ひよこ
+duck|アヒル,鴨,かも
+swan|白鳥,はくちょう
+crow|カラス,烏
+sparrow|雀,すずめ
+dove|鳩,はと
+seagull|カモメ
+eagle|鷲,わし
+hawk|鷹,たか
+parrot|オウム
+budgerigar|セキセイインコ
+cockatiel|オカメインコ
+peacock|孔雀,くじゃく
+flamingo|フラミンゴ
+crane (animal)|鶴,つる
+swallow (bird)|燕,つばめ
+turtle|亀,かめ
+frog|蛙,かえる
+snake|蛇,へび
+lizard|トカゲ
+chameleon|カメレオン
+crocodile|ワニ
+shark|サメ,鮫
+orca|シャチ
+seal (animal)|アザラシ
+manta ray|マンタ,エイ
+koi|鯉,こい
+clownfish|クマノミ
+seahorse|タツノオトシゴ
+octopus|蛸,タコ
+crab|蟹,かに
+starfish|ヒトデ
+snail|カタツムリ
+bee|蜂,はち,ミツバチ
+ladybug|てんとう虫
+dragonfly|トンボ
+phoenix|不死鳥,フェニックス,ふしちょう
+unicorn|ユニコーン,一角獣
+# 食べ物
 food|食べ物,たべもの
 cake|ケーキ
 strawberry shortcake|苺のショートケーキ
@@ -680,8 +1005,98 @@ watermelon|スイカ
 coffee|コーヒー
 tea|紅茶,お茶
 bubble tea|タピオカ
-
-# キャラセット
-black hair, blue eyes, wavy hair|黒髪のウェーブ
-brown hair, green eyes, high ponytail|茶髪のポニーテール
-
+rice|ご飯,ごはん,お米
+curry rice|カレーライス
+omurice|オムライス
+fried rice|チャーハン,炒飯
+gyuudon|牛丼,ぎゅうどん
+donburi|丼,どんぶり
+sashimi|刺身,さしみ
+tempura|天ぷら,てんぷら
+karaage|唐揚げ,からあげ
+tonkatsu|とんかつ
+yakitori|焼き鳥,やきとり
+takoyaki|たこ焼き
+okonomiyaki|お好み焼き
+yakisoba|焼きそば
+udon|うどん
+soba|そば,蕎麦
+oden|おでん
+nabemono|鍋料理,なべ
+sukiyaki|すき焼き
+miso soup|味噌汁,みそしる
+tamagoyaki|卵焼き,たまごやき
+gyoza|餃子,ぎょうざ
+baozi|肉まん,中華まん
+spring roll|春巻き,はるまき
+tofu|豆腐,とうふ
+nattou|納豆,なっとう
+mochi|餅,もち
+dango|団子,だんご
+sanshoku dango|三色団子,さんしょくだんご
+daifuku|大福,だいふく
+dorayaki|どら焼き
+senbei|煎餅,せんべい
+youkan (food)|羊羹,ようかん
+wagashi|和菓子,わがし
+shaved ice|かき氷,かきごおり
+popsicle|アイスキャンディー,棒アイス
+soft serve|ソフトクリーム
+ice cream cone|アイスのコーン
+sundae|サンデー
+crepe|クレープ
+waffle|ワッフル
+pudding|プリン
+jello|ゼリー
+cookie|クッキー
+cupcake|カップケーキ
+muffin|マフィン
+cheesecake|チーズケーキ
+chocolate cake|チョコレートケーキ
+christmas cake|クリスマスケーキ
+swiss roll|ロールケーキ
+mont blanc (food)|モンブラン
+tart (food)|タルト
+pie|パイ
+cream puff|シュークリーム
+eclair|エクレア
+lollipop|棒付きキャンディ,ぺろぺろキャンディ
+marshmallow|マシュマロ
+candy apple|りんご飴,りんごあめ
+chocolate bar|板チョコ,いたちょこ
+pocky|ポッキー
+potato chips|ポテトチップス
+popcorn|ポップコーン
+french fries|フライドポテト
+hot dog|ホットドッグ
+sandwich|サンドイッチ
+toast|トースト
+croissant|クロワッサン
+baguette|フランスパン,バゲット
+melonpan|メロンパン
+spaghetti|スパゲッティ,パスタ
+steak|ステーキ
+sausage|ソーセージ
+bacon|ベーコン
+fried egg|目玉焼き,めだまやき
+boiled egg|ゆで卵,ゆでたまご
+cheese|チーズ
+salad|サラダ
+soup|スープ
+orange (fruit)|オレンジ
+mandarin orange|みかん,蜜柑
+lemon|レモン
+peach|桃,もも
+grapes|ぶどう,葡萄
+cherry|さくらんぼ
+banana|バナナ
+pineapple|パイナップル
+melon|メロン
+kiwi (fruit)|キウイ
+blueberry|ブルーベリー
+tomato|トマト
+carrot|にんじん,人参
+corn|とうもろこし
+pumpkin|かぼちゃ
+mushroom|きのこ
+sweet potato|さつまいも,焼き芋

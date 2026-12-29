@@ -78,7 +78,7 @@ export const openSettings = panel((which) => {
     ['bolt', t('キー操作'), keyList],
     ['info', t('この WebUI について'), () => [
       h('p.say', `anima-cpu v${server.v.version}`),
-      h('p.fine', t('Anima のイラストを CPU だけで描く、非公式のツールです。Anima の開発元(CircleStone Labs)、stable-diffusion.cpp、SnapRef とは関係ありません。')),
+      h('p.fine', t('Anima のイラストをこのパソコンだけで描く、非公式のツールです。Anima の開発元(CircleStone Labs)、stable-diffusion.cpp、SnapRef とは関係ありません。')),
       h('p.fine', t('モデルと LoRA は非商用のみ(CircleStone Labs Non-Commercial License)。生成した画像は商用にも使えるとされています。詳しくは公式のモデルカードを確認してください。')),
       h('p.fine', t('外部への通信はしません。画像も設定も、このパソコンの中だけにあります。'))]]];
   dialog(t('設定'), h('div.settings', h('nav', pages.map(([name, text], i) => h('button', { type: 'button', 'aria-current': () => (at.v === i ? 'true' : 'false'), onclick: () => { at.v = i; } }, icon(name), text))), h('div.settings-in', () => pages[at.v][2]())), { cls: 'wide tall' });

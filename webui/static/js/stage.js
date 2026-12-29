@@ -152,7 +152,7 @@ function empty() {
   return h('div.stage-in.blank', h('div.hello',
     h('div.die', { 'aria-hidden': 'true' }, Array.from({ length: 16 }, (_, i) => h('i', { style: { '--i': i } }))),
     h('h2', t('最初の 1 枚を描きましょう')),
-    h('p', () => (formTime.v ? t('GPU は使いません。このパソコンの CPU だけで、1 枚あたり約{x}です。', { x: duration(formTime.v) }) : t('GPU は使いません。{x} だけで描きます。', { x: server.v.computer.cpu }))),
+    h('p', () => (formTime.v ? t('このパソコンだけで描きます。1 枚あたり約{x}です。', { x: duration(formTime.v) }) : t('{x} だけで描きます。', { x: server.v.computer.cpu }))),
     h('div.examples', EXAMPLES.map(([name, text]) => h('button', { type: 'button', onclick: () => go(text) }, h('b', t(name)), h('span', text)))),
     button('dice', t('おまかせで描く'), () => go(surprise()), { class: 'btn' })));
 }
