@@ -2,13 +2,14 @@
 
 ## Apple Silicon / Metal port (experimental)
 
-Native ARM64 build with Metal GPU and the existing WebUI, tested on an 8 GB MacBook Neo (A18 Pro) with ordinary, LoRA and SnapRef CLI generation.
+Native ARM64 build with Metal GPU and an enhanced version of the upstream WebUI, tested on an 8 GB MacBook Neo (A18 Pro) with ordinary, LoRA and SnapRef CLI generation.
 
 - `bash install-macos.sh` to build and download checksum-pinned models.
 - `bash webui.sh` to launch.
 - 512×512 / 4 steps, CPU-to-Metal VAE experiment: 23.52 s → 17.75 s (CLI, one run each).
 - Fixed upstream settings profile (832×1216, 4+1 steps): 37.83 → 37.95 s, VAE workspace 2223 → 392 MiB, all four PNGs identical. [Comparison and reproduction](docs/macos-upstream-profile.md).
 - The WebUI selects an optimization profile for ordinary/LoRA vs SnapRef on the tested host ([details](docs/macos.md#metal-optimization-profile)).
+- **WebUI enhancements**: mobile controls, tag search and selection, LoRA covers, and RealESRGAN 4× upscaling (Apple Silicon). [Screenshots and details](#webui-enhancements-in-this-fork).
 - See the [macOS guide](docs/macos.md) for reproducible benchmarks, LAN setup, scope, and limitations.
 
 Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu), with thanks. Other Mac configurations remain unverified.
@@ -18,7 +19,7 @@ Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [
 
 **Version: v1.3** ([changes](#changes); not related to the number of the model, Anima Turbo v1.1)
 
-> This repository is a **fork** of [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) ("the original" below). It adds a WebUI to v1.3 of the original → [What this fork adds](#what-this-fork-adds)
+> This repository is a fork of [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu), which added a WebUI to v1.3 of [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) ("the original" below). This fork adds Apple Silicon support and WebUI enhancements. The inherited CPU documentation and benchmarks are retained below → [What this fork adds](#what-this-fork-adds)
 
 Steps and scripts for generating Anima illustrations on a CPU-only machine without a GPU (such as a Muse VM with about 1.1 GB of free memory).
 
@@ -45,7 +46,7 @@ This is an unofficial project, not affiliated with Anima's developer (CircleSton
 - Converts character LoRAs in sd-scripts or ComfyUI format to the sd.cpp format so they can be applied (`tools/convert_lora.py`; see SKILL.md)
 - **Draws the character of one reference picture, without a LoRA** ([SnapRef](https://github.com/ArcAnima/SnapRef) v3, ported to sd.cpp: `-r picture --snapref snapref_v3.safetensors`). From the second image of the same picture on, what was read from it is reused, which takes less time (measured on Muse: 3 min 45 s → 3 min 11 s at two-stage 832×1216 in v1.2; 3 min 15 s → 2 min 38 s at 512×512 busy in v1.1)
 - **A fast engine: the same images, to the last pixel, in less time** (for CPUs with AVX-512 VNNI; at 832×1216, 23 to 27% less on Muse and about 50% less on a Ryzen AI Max+ 395; part of the released sd-cli since v1.3, nothing to set up, see [below](#the-fast-engine-avx-512))
-- **A WebUI to draw, browse and search in the browser** (for desktop computers; `webui.sh` starts it, with nothing more to install, see [below](#webui))
+- **A WebUI to draw, browse and search in the browser** (for desktops and phones; `webui.sh` starts it, with nothing more to install, see [below](#webui))
 
 ## v1.2 vs v1.3 (two-stage 832×1216, measured on Muse, 2026-12-29)
 
@@ -203,13 +204,27 @@ On the Ryzen, the peak anonymous memory went from 219 to 172 MB at 512×512, fro
 bash ~/anima-cpu/webui.sh
 ```
 
-The browser opens `http://127.0.0.1:7860/`. It runs on Python's standard library alone, so there is nothing to install after `install.sh`. It is meant for desktop computers and has not been tried on Muse's VM.
+The browser opens `http://127.0.0.1:7860/`. It runs on Python's standard library alone, so there is nothing to install after `install.sh`. This fork improves the interface for desktop and phone use. Local WebUI generation has been verified on MacBook Neo.
 
 - A prompt field with suggestions, live previews, a queue, LoRAs, reference pictures, redrawing of whole pictures or painted parts, refining, comparison tables
 - Searching, filtering and comparing what you drew (also with `sd-cli` or ComfyUI); a search takes a few milliseconds even among 10,000 pictures
 - CPU, memory and temperature, measured only while you look
 - Lets go of the model when idle, so that the memory is free
 - Only the computer it runs on can open the page. With `--lan`, computers and phones in the same network can, too, at an address with a key that is printed at the start
+
+### WebUI enhancements in this fork
+
+- **Mobile controls**: larger touch targets, selected tags and the draw button at the bottom, and a tag-selection sheet for portrait and landscape.
+- **Tags**: Japanese/English search, per-category counts and removal, character sets and outfit combinations, with duplicate prevention and preservation of shared tags.
+- **LoRA covers**: put a PNG/JPG/JPEG/WebP with the same base name next to a LoRA to display it in the picker and selected card.
+- **4× upscaling (Apple Silicon)**: model-based RealESRGAN anime x4 from the picture menu or details panel, separate from the existing 1.5× diffusion redraw. See [model setup and limits](docs/metal-esrgan-bands.md#webui-integration-apple-silicon).
+- **Windows compatibility**: guards for unsupported process and signal APIs. Native Windows image generation has not yet been verified on hardware.
+
+<img src="docs/images/webui-mobile-compose.png" width="290" alt="Mobile drawing screen with selected tags and draw button"> <img src="docs/images/webui-mobile-tags.png" width="290" alt="Selected tags grouped by category with removal controls">
+
+<img src="docs/images/webui-desktop-upscale.png" width="720" alt="Picture details showing both refine and 4x upscaling controls">
+
+Japanese UI screenshots, captured in an isolated browser with a public sample image (phone viewport emulation). Actual 4× processing was separately verified on MacBook Neo.
 
 How to use it, and measurements: [docs/webui.en.md](docs/webui.en.md).
 

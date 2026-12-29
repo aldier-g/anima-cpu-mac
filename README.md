@@ -2,13 +2,14 @@
 
 ## Apple Silicon / Metal 版（実験的）
 
-このフォークは Apple Silicon でネイティブ ARM64 ビルドし、Metal GPU と既存 WebUI を使えるようにしたものです。MacBook Neo（A18 Pro / 8GB）で通常生成・LoRA・SnapRefをCLI実測しました。
+このフォークは Apple Silicon でネイティブ ARM64 ビルドし、Metal GPU と元の WebUI を使えるようにし、スマホからの操作も改良したものです。MacBook Neo（A18 Pro / 8GB）で通常生成・LoRA・SnapRefをCLI実測しました。
 
 - `bash install-macos.sh` でビルド・モデル取得（Linux用の `install.sh` とは別）
 - `bash webui.sh` で起動
 - 512×512・4ステップ、VAEの修正前後で 23.52秒 → 17.75秒（同一機種のCLI実測、各1回）
 - 832×1216・4＋1ステップ（元リポ公開条件に合わせた固定プロンプト）：37.83秒 → 37.95秒、VAE作業領域2223 → 392 MiB、4枚のPNG完全一致。[比較・再現手順](docs/macos-upstream-profile.md)
 - 実測済みのMacBook NeoのWebUIは、通常生成・LoRAとSnapRefで最適化を自動切り替え（[詳細](docs/macos.md#metal-optimization-profile)）。
+- **WebUI独自の改良**：スマホ向け操作、タグ検索・選択、LoRAカバー、RealESRGANによる4倍拡大（Apple Silicon）。[画面例と詳細](#このフォークのwebui改良)
 - 検証済み範囲、再現手順、LAN接続、留意事項は [macOS版ガイド](docs/macos.md) を参照
 
 [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) と [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) の派生です。元作者に感謝します。Mシリーズなど他のMac構成は未検証です。
@@ -18,7 +19,7 @@
 
 **バージョン: v1.3**（[変更履歴](#変更履歴)。モデルの Anima Turbo v1.1 とは別の番号）
 
-> このリポジトリは [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu)（以下「本家」）の **fork** です。本家の v1.3 に、WebUI を足しています → [本家との違い](#本家との違い)
+> このリポジトリは [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu)（[sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) v1.3 に WebUI を追加したフォーク）の派生です。Apple Silicon対応とWebUIの改良を追加しています。以下には元フォークのCPU版の説明・実測も引き継いでいます → [本家との違い](#本家との違い)
 
 GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima のイラストを生成するための手順とスクリプトです。
 
@@ -45,7 +46,7 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
 - sd-scripts形式・ComfyUI形式のキャラLoRAを sd.cpp 形式に変換して適用可能（`tools/convert_lora.py`、手順は SKILL.md）
 - **LoRAなしで、参照画像1枚からキャラを再現**（[SnapRef](https://github.com/ArcAnima/SnapRef) v3 を sd.cpp に移植。`-r 画像 --snapref snapref_v3.safetensors`）。同じ参照画像の2枚目からは、保存した解析結果を使うので短くなる（Muse 実測：v1.2 832×1216 二段階で 3分45秒 → 3分11秒、v1.1 512×512 混雑時で 3分15秒 → 2分38秒）
 - **絵を1画素も変えずに速く描く高速エンジン**（AVX-512 VNNI のある CPU 用。832×1216 の実測で、Muse は 23〜27%、Ryzen AI Max+ 395 は約50%の短縮。v1.3 から配布版の sd-cli に入っていて、設定はいらない。[下の説明](#高速エンジンavx-512)）
-- **ブラウザで描いて、見て、探せる WebUI**（パソコン向け。`webui.sh` で起動し、追加のインストールは不要。[下の説明](#webui)）
+- **ブラウザで描いて、見て、探せる WebUI**（PC・スマホ向け。`webui.sh` で起動し、追加のインストールは不要。[下の説明](#webui)）
 
 ## v1.2 と v1.3 の比較（832×1216 二段階生成、Muse 実測、2026-12-29）
 
@@ -203,13 +204,27 @@ Ryzen での専有メモリの最大は、512×512 で 219 → 172 MB、832×121
 bash ~/anima-cpu/webui.sh
 ```
 
-ブラウザで `http://127.0.0.1:7860/` が開く。Python の標準ライブラリだけで動くので、`install.sh` のあとに入れるものはない。パソコンで使うためのもので、Muse の VM では試していない。
+ブラウザで `http://127.0.0.1:7860/` が開く。Python の標準ライブラリだけで動くので、`install.sh` のあとに入れるものはない。このフォークではPCだけでなくスマホからの操作にも対応。MacBook NeoでローカルWebUIの実生成を検証済みです。
 
 - 日本語で打つと英語のタグが出る入力欄、途中経過の表示、待ち列、LoRA・参照画像・下絵・部分修正・高精細化・比較表
 - 描いた絵の検索・絞り込み・比較（`sd-cli` や ComfyUI で描いた絵も）。1万枚でも検索は数ミリ秒
 - CPU・メモリ・温度の表示（見ている間だけ測る）
 - 使わない間はモデルを手放し、メモリを空ける
 - 起動したパソコンからしか開けない。`--lan` を付けたときだけ、同じネットワークの PC やスマホからも、起動時に表示される鍵付きの URL で開ける
+
+### このフォークのWebUI改良
+
+- **スマホ操作**：押しやすいボタン、画面下部の選択中タグと生成ボタン、縦横画面に対応したタグ選択シート。
+- **タグ**：日本語・英語の検索、カテゴリ別の選択数と解除、キャラセットや衣装の組み合わせを選択可能。既存タグとの重複や意図しない解除を防ぎます。
+- **LoRAカバー**：LoRAと同じフォルダに同名のPNG/JPG/JPEG/WebPを置くと、一覧と選択済みカードに表示します。
+- **4倍拡大（Apple Silicon）**：RealESRGAN anime x4によるモデルベースの拡大を画像メニュー・詳細画面から実行できます。従来の1.5倍描き直しとは別機能です。対応モデルの配置・画像サイズ制約は[こちら](docs/metal-esrgan-bands.md#webui-integration-apple-silicon)。
+- **Windows互換性**：未対応のプロセス・シグナル処理を調整。Windowsネイティブでの画像生成の実機検証は未完了です。
+
+<img src="docs/images/webui-mobile-compose.png" width="290" alt="スマホ向け画面の選択中タグと描くボタン"> <img src="docs/images/webui-mobile-tags.png" width="290" alt="カテゴリ別の選択中タグと解除操作">
+
+<img src="docs/images/webui-desktop-upscale.png" width="720" alt="画像詳細の高精細化と4倍拡大ボタン">
+
+公開済みのサンプル画像を使った隔離ブラウザでの画面例（スマホは画面サイズのエミュレーション）。4倍拡大の実処理は別途MacBook Neoで検証済みです。
 
 使い方と実測は [docs/webui.md](docs/webui.md)。
 
