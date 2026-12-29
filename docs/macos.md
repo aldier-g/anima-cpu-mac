@@ -34,6 +34,30 @@ The native build includes pinned libwebp (for WebUI thumbnails and WebP output) 
 On a fresh installation the Linux-specific resource monitor is disabled, CPU threads are set to
 four, and models unload when the queue becomes idle. Existing user setting files are preserved.
 
+## Memory and process safety
+
+The Mac WebUI uses a short-cached, best-effort estimate of available memory
+from `vm_stat` rather than Linux's `/proc/meminfo`. The estimate is not a
+guarantee of allocatable unified memory. Full VAE and tiny VAE outside the
+verified banded Metal size/budget use conservative automatic tile selection
+when memory is short or unavailable. For the verified Anima Q4 / tiny Metal /
+64 MiB band profile, outer tiling is not selected automatically: the banded
+conversion limits workspace, while outer tiling can change image pixels
+and slow the job. This preserves the tested profile even if memory estimates
+fluctuate. For other paths, automatic outer tiling under pressure can change
+image pixels. The explicit tiling setting always takes precedence.
+If the verified profile still runs out of memory, reduce the resolution or
+explicitly enable tiling; large diffusion workloads may exceed memory either way.
+
+The default Mac installation still unloads the engine after the queue becomes
+idle (`keep_alive=0`). The automatic setting now has a Mac memory estimate.
+A private supervisor runs sd-server on macOS and closes it if the WebUI's
+parent pipe closes, including an abrupt WebUI exit. Only that specific
+engine is managed, not other processes or independent installations.
+A stalled supervisor is terminated with its own dedicated process group.
+The private Unix socket uses a short path, and a missing idle directory is
+recreated. Other platforms retain their existing engine launch routes.
+
 ## Phone access
 
 The default binds localhost only. On a trusted home Wi-Fi network, explicitly select the Mac's
@@ -150,7 +174,7 @@ reproduction instructions.
 ```sh
 python3 tools/check_metal_vae.py --size 512
 bash tools/benchmark_macos.sh 3
-python3 webui/tests/test_webui.py
+python3 -m unittest discover -s webui/tests
 ```
 
 Benchmarks use a synthetic cat illustration prompt, 512×512, 4 steps, Euler/beta,

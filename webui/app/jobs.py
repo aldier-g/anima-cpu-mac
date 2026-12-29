@@ -9,14 +9,15 @@ import os
 import random
 import re
 import secrets
+import sys
 import time
 from collections import deque
 from datetime import datetime
 from pathlib import Path
 
 from . import meta
-from .config import Config, version
-from .engine import LOOK, Cancelled, Engine, EngineError, child_setup, mem_available
+from .config import APPLE_SILICON, Config, version
+from .engine import LOOK, Cancelled, Engine, EngineError, child_setup, mem_available, metal_profile
 from .httpd import log
 from .library import Library
 from .loras import Loras
@@ -262,8 +263,37 @@ class Queue:
         """Whether the picture is converted in pieces: slower, but the full VAE takes 7 GB for every megapixel it writes,
         and the tiny one 2.3 GB for every megapixel it reads."""
         c = self.config
-        need = p["width"] * p["height"] / 1e6 * ((2.3 if p["init"] else 0) if c["decoder"] == "tae" else 7.5)
-        return c["tiling"] or bool(need) and need * 1.2 + 1.2 > mem_available() / 1e9 > 0
+        if c["tiling"]:
+            return True
+        w, h = p["width"], p["height"]
+        need = w * h / 1e6 * ((2.3 if p["init"] else 0) if c["decoder"] == "tae" else 7.5)
+        if sys.platform != "darwin":
+            return bool(need) and need * 1.2 + 1.2 > mem_available() / 1e9 > 0
+        # On macOS tiny Metal decode also has a large unbanded workspace.
+        # Preserve the tested 64 MiB band profile rather than apply Linux's
+        # unbanded coefficient to every image (which changes image pixels).
+        tiny = APPLE_SILICON and c["decoder"] == "tae" and os.environ.get("ANIMA_VAE_CPU") != "1"
+        env = {**os.environ, **metal_profile(bool(p["ref"]), tiny, c["model"])}
+        tested_shape = w <= 1824 and h <= 1824 and w * h <= 1248 * 1824
+        bounded = (tiny and c["model"] == "anima-q4.gguf" and tested_shape
+                   and env.get("ANIMA_METAL_TAE_BANDS") == "1"
+                   and env.get("SD_TAE_BAND_MB", "64") == "64"
+                   and (not p["init"] or (w * h >= 512 * 512 and env.get("ANIMA_METAL_TAE_ENCODE_BANDS") == "1")))
+        if bounded:
+            # Banded conversion already limits workspace. A fluctuating
+            # memory estimate must not silently change pixels for this path.
+            # Users can still explicitly enable outer VAE tiling.
+            return False
+        if c["decoder"] == "tae":
+            # An unbanded tiny decode uses ~2.3 GB/MP on A18 Pro.
+            need = w * h / 1e6 * 2.5
+        available = mem_available()
+        if not available:
+            return bool(need)
+        # Decisions are made before engine startup. For unbounded paths,
+        # reserve roughly 2 GB for the pinned models and loading overhead
+        # in addition to the original 1.2 GB margin.
+        return bool(need) and need * 1.2 + 3.2 > available / 1e9
 
     # --- drawing them ---
     async def run(self) -> None:
@@ -359,7 +389,7 @@ fn main() {{
             for f in files.values():
                 f.unlink(missing_ok=True)
 
-    async def request(self, p: dict) -> dict:
+    async def request(self, p: dict, tiled: bool | None = None) -> dict:
         """The settings in the words of sd-server."""
         c = self.config
         loop = asyncio.get_running_loop()
@@ -401,7 +431,7 @@ fn main() {{
                 if not mask:
                     raise EngineError("塗った範囲の画像が見つかりません")
                 r["mask_image"] = await self._prepare(mask, p["width"], p["height"], mask=True)
-        if self.tiled(p):
+        if (self.tiled(p) if tiled is None else tiled):
             r["vae_tiling_params"] = {"enabled": True}
         if p["ref"]:
             ref = self.input(c.refs, p["ref"])
@@ -425,9 +455,10 @@ fn main() {{
         snapref = (p["ref_strength"], p["ref_mode"], p["ref_mp"]) if p["ref"] else None
         cold = self.engine.proc is None or self.engine.key != self.engine._key(snapref)
         ref, loras = (p["ref"], p["ref_mp"], p["ref_mode"]), [x["id"] for x in p["loras"]]
+        tiled = self.tiled(p)
         clock = job.clock = self.timing.clock(
             p, job.begun, cold, "" if not p["ref"] else "known" if ref == self.last_ref else "new",
-            loras != ([] if cold else self.last_loras), self.tiled(p))
+            loras != ([] if cold else self.last_loras), tiled)
 
         def show(stage, passed=0, step=0, count=0, preview=None):
             at = {"stage": stage, "pass": passed, "passes": len(clock.stages), "step": step, "total": count,
@@ -448,7 +479,7 @@ fn main() {{
                 show(*at, shown)
 
         show("load")
-        body = await self.request(p)
+        body = await self.request(p, tiled)
         if job.cancel.is_set():
             raise Cancelled
         await self.engine.ensure(snapref)
