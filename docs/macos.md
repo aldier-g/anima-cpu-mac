@@ -120,6 +120,15 @@ reviews agreed that the phase release is disabled for reference use and
 that the timing differences warrant conservative flag selection rather
 than speculative changes to matrix kernel tails.
 
+## Experimental partial-tile GEMM
+
+The optional `ANIMA_METAL_WIDE_MM_TAIL=1` flag, together with
+`ANIMA_METAL_WIDE_MM=1`, extends the wide matrix kernel to non-multiple
+N shapes. Same-machine ABBA runs showed a small CLI improvement
+(about 2–4%) with byte-identical images. See
+[partial N tile experiment](metal-wide-tail.md). It is not enabled by
+default.
+
 ## High-resolution Anima refine
 
 The existing 1.5x redraw path can use banded Metal TAE encoding and

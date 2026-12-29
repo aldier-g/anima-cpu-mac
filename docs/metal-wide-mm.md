@@ -70,3 +70,6 @@ ANIMA_METAL_WIDE_MM=0 bash tools/benchmark_macos.sh 3
 For reproducible timing do not enable Metal shader validation. To use the
 experiment in the UI, stop the existing server and restart with
 `ANIMA_METAL_WIDE_MM=1 bash webui.sh` (add the usual LAN options if desired).
+
+A separate opt-in [partial N tile experiment](metal-wide-tail.md) extends coverage to
+high-resolution shapes like N=8892 while preserving the original full-tile specialization.
