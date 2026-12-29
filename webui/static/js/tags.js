@@ -6,7 +6,7 @@ let loading = null;
 export function loadTags() {
   loading ||= fetch('/tags.txt').then((r) => r.text()).then((text) => {
     let group = null;
-    for (const line of text.split('\n')) {
+    for (const line of text.split(/\r?\n/)) {
       if (line.startsWith('# ')) tags.groups.push(group = { name: line.slice(2), list: [] });
       else if (line.includes('|')) {
         const [tag, names] = line.split('|');

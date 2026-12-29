@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import glob
 import os
+import sys
 import re
 import time
 
@@ -50,7 +51,7 @@ class Monitor:
         self.sample(None)
 
     def about(self) -> dict:
-        return {"cpu": self.cpu, "cores": self.cores, "threads": os.cpu_count()}
+        return {"cpu": self.cpu, "cores": self.cores, "threads": os.cpu_count(), "platform": sys.platform}
 
     def sample(self, pid: int | None) -> dict:
         t0 = time.perf_counter()
@@ -87,7 +88,7 @@ class Monitor:
         try:
             disk = os.statvfs(self.folder)
             out["disk"] = [disk.f_bavail * disk.f_frsize >> 10, disk.f_blocks * disk.f_frsize >> 10]
-        except OSError:
+        except (OSError, AttributeError):
             pass
         self.cost = (time.perf_counter() - t0) * 1000
         out["cost"] = round(self.cost, 3)

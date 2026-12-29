@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import fcntl
 import hashlib
 import ipaddress
 import json
@@ -27,6 +26,11 @@ from urllib.parse import unquote
 
 if sys.version_info < (3, 9):
     sys.exit("anima-cpu WebUI: Python 3.9 or later is needed")
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from app import config as cfg
 from app import meta
@@ -250,6 +254,14 @@ class App:
                     res.headers["Content-Disposition"] = f'attachment; filename="{req.args[0]}.png"'
                 return res
             return file_reply(path, name=path.name if req.query.get("dl") else None)
+
+        @route("GET", "/lora-cover/([0-9a-f]{20})")
+        async def _(req):
+            item = app.loras.items.get(req.args[0])
+            path = item and item["cover"]
+            if not path or path.is_symlink() or not path.is_file():
+                raise HTTPError(404)
+            return file_reply(path, cache="no-cache")
 
         @route("GET", "/thumb/([0-9a-f]{12})")
         async def _(req):
@@ -508,7 +520,8 @@ async def main() -> None:
     can_open = not args.no_open and bool(sys.platform == "darwin" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     lock = open(home / "webui" / "lock", "a+")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if fcntl is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         lock.seek(0)
         url = lock.read().strip()
@@ -550,7 +563,10 @@ async def main() -> None:
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     for s in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(s, stop.set)
+        try:
+            loop.add_signal_handler(s, stop.set)
+        except NotImplementedError:
+            signal.signal(s, lambda *_: loop.call_soon_threadsafe(stop.set))
     worker = asyncio.ensure_future(app.queue.run())
     first = asyncio.ensure_future(asyncio.gather(app.run(app.loras.scan), app.scan()))
     if can_open:
