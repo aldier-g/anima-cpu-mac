@@ -50,12 +50,15 @@ export const openSettings = panel((which) => {
       () => (s('monitor').v ? line('monitor_interval', '測る間隔(秒)', slider(s('monitor_interval'), { min: 1, max: 10 })) : null),
       row(t('終わったら知らせる'), segmented(notify, [['off', t('しない')], ['sound', t('音')], ['system', t('通知')]], { onpick: async (v) => { if (v === 'system' && 'Notification' in window) { if (await Notification.requestPermission() !== 'granted') { toast(t('ブラウザで通知が許可されていません')); return; } } notify.v = v; } }), { hint: t('待ち列がすべて終わったときに知らせます') })]],
     ['cpu', t('エンジン'), () => [
+      server.v.fast === 'ready'
+        ? line('engine', '描くエンジン', segmented(s('engine'), [['auto', t('高速')], ['standard', t('標準')]]), '描く絵は 1 ピクセルも変わりません。高速は AVX-512 を使い切り、大幅に速く描きます(Ryzen AI Max+ 395 で約半分の時間)')
+        : server.v.fast === 'possible' ? row(t('描くエンジン'), h('span.dim', t('標準')), { hint: t('この CPU は高速エンジンに対応しています。ターミナルで bash tools/build_fast.sh を実行すると、同じ絵を大幅に速く描けます(Ryzen AI Max+ 395 で約半分の時間)') }) : null,
       row(t('CPU の使い方'), segmented(load, loads.map(([, name], i) => [i, name]), { onpick: (i) => { [s('threads').v, , s('nice').v] = loads[i]; } }), { hint: t('控えめにするほど、ほかの作業が軽くなり、描くのは遅くなります') }),
       line('threads', 'スレッド数', slider(s('threads'), { min: 0, max: cpu.threads, auto: [0, t('自動')] }), '0 で自動(このパソコンでは {n} 個)。論理コアすべてを使うと、かえって遅くなります'.replace('{n}', cpu.cores)),
       line('nice', '譲る度合い', slider(s('nice'), { min: 0, max: 19 }), '大きいほど、ほかのプログラムを優先します'),
       line('keep_alive', 'モデルを残す時間', select(s('keep_alive'), [[-1, t('自動(メモリに余裕があれば 10 分)')], [0, t('描き終わったらすぐ手放す')], [5, t('{n}分', { n: 5 })], [10, t('{n}分', { n: 10 })], [30, t('{n}分', { n: 30 })], [120, t('{n}分', { n: 120 })], [1440, t('ずっと')]]), '残しておくと、次の 1 枚がすぐ始まります'),
       server.v.models.length > 1 ? line('model', 'モデル', select(s('model'), server.v.models.map((m) => [m, m]))) : row(t('モデル'), h('span.dim', settings.v.model)),
-      line('decoder', '画像への変換', segmented(s('decoder'), [['tae', t('軽い')], ['vae', t('高画質')]]), '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)'),
+      line('decoder', '画像への変換', segmented(s('decoder'), [['tae', t('軽い')], ['vae', t('高画質')]]), '高画質は線がわずかにきれいになりますが、832×1216 で約 20 秒長くかかり、メモリを約 7 GB 使います'),
       line('tiling', '変換を分割する', toggle(s('tiling')), 'sd-cli の --vae-tiling。切っていても、メモリが足りないときは自動で分割します'),
       h('h4', t('sd-cli の環境変数と同じもの')),
       line('lowmem', '省メモリ動作', toggle(s('lowmem')), 'SD_ANIMA_LOWMEM。切る利点は通常ありません'),
@@ -64,7 +67,7 @@ export const openSettings = panel((which) => {
       line('trim_text', '文章の空き枠を省く', toggle(s('trim_text')), 'SD_ANIMA_TRIM_TEXT'),
       button('info', t('エンジンの記録を見る'), async () => { const { lines } = await api('/api/log'); dialog(t('エンジンの記録'), h('pre.log', lines.join('\n') || t('まだありません')), { cls: 'wide' }); })]],
     ['down', t('画像と保存'), () => [
-      line('preview', '途中の表示', segmented(s('preview'), [['none', t('なし')], ['proj', t('軽い')], ['tae', t('くっきり')]]), '「軽い」は時間が変わりません。「くっきり」は 2〜3 割長くかかります'),
+      line('preview', '途中の表示', segmented(s('preview'), [['none', t('なし')], ['proj', t('軽い')], ['tae', t('くっきり')]]), '「軽い」は時間が変わりません。「くっきり」は約 3 割長くかかります'),
       line('format', '保存する形式', segmented(s('format'), [['png', 'PNG'], ['webp', 'WebP'], ['jpeg', 'JPEG']]), 'PNG は劣化なし。WebP は約 1/5 の大きさです'),
       () => (s('format').v === 'png' ? null : line('quality', '画質', slider(s('quality'), { min: 50, max: 100 }))),
       line('embed', '設定を画像に埋め込む', toggle(s('embed')), 'プロンプトなどを画像ファイルに入れ、あとで読み込めるようにします。保存時に外すこともできます'),
@@ -79,6 +82,7 @@ export const openSettings = panel((which) => {
     ['info', t('この WebUI について'), () => [
       h('p.say', `anima-cpu v${server.v.version}`),
       h('p.fine', t('Anima のイラストをこのパソコンだけで描く、非公式のツールです。Anima の開発元(CircleStone Labs)、stable-diffusion.cpp、SnapRef とは関係ありません。')),
+      cpu.platform === 'darwin' ? h('p.fine', t('Mac の Metal(GPU)で高速に描きます。')) : null,
       h('p.fine', t('モデルと LoRA は非商用のみ(CircleStone Labs Non-Commercial License)。生成した画像は商用にも使えるとされています。詳しくは公式のモデルカードを確認してください。')),
       h('p.fine', t('外部への通信はしません。画像も設定も、このパソコンの中だけにあります。'))]]];
   dialog(t('設定'), h('div.settings', h('nav', pages.map(([name, text], i) => h('button', { type: 'button', 'aria-current': () => (at.v === i ? 'true' : 'false'), onclick: () => { at.v = i; } }, icon(name), text))), h('div.settings-in', () => pages[at.v][2]())), { cls: 'wide tall' });

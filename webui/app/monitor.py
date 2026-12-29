@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import glob
 import os
+import sys
 import re
 import time
 
@@ -50,7 +51,7 @@ class Monitor:
         self.sample(None)
 
     def about(self) -> dict:
-        return {"cpu": self.cpu, "cores": self.cores, "threads": os.cpu_count()}
+        return {"cpu": self.cpu, "cores": self.cores, "threads": os.cpu_count(), "platform": sys.platform}
 
     def sample(self, pid: int | None) -> dict:
         t0 = time.perf_counter()
