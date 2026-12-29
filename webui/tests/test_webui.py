@@ -212,6 +212,17 @@ class Library(Folder):
         shutil.rmtree(self.dir / "outputs" / "new")
         self.assertEqual((self.lib.scan(full=False), list(self.rows())), (2, ["a.png"]))
 
+    def test_two_changes_with_the_same_date(self):
+        folder, now = self.dir / "outputs", time.time_ns()
+        self.put("a.png")
+        os.utime(folder, ns=(now, now))
+        self.assertEqual(self.lib.scan(), 1)
+        self.put("b.png")
+        os.utime(folder, ns=(now, now))  # as on a disk, or with a kernel, that keeps coarse dates
+        self.assertEqual(self.lib.scan(full=False), 1)
+        os.utime(folder, ns=(now - 10 ** 10, now - 10 ** 10))
+        self.assertEqual((self.lib.scan(full=False), self.lib._dirs[str(folder)]), (0, now - 10 ** 10))  # and then it rests
+
     def test_a_missing_drive_keeps_its_pictures(self):
         extra = self.dir / "drive"
         extra.mkdir()

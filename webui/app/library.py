@@ -140,7 +140,9 @@ class Library:
                 with os.scandir(d) as it:
                     entries = [e for e in it if not e.name.startswith(".")]
                 stack += [e.path for e in entries if e.is_dir(follow_symlinks=False) and not (changed_only and e.path in self._dirs)]
-                self._dirs[d] = stamp
+                # Dates come in steps of up to 2 seconds: what is put there in the same step would never be noticed, so
+                # look at a folder that has just changed once more
+                self._dirs[d] = 0 if abs(time.time_ns() - stamp) < 2_500_000_000 else stamp
                 yield d, [e for e in entries if os.path.splitext(e.name)[1].lower() in SUFFIXES and e.is_file()]
             except OSError:
                 self._dirs.pop(d, None)
