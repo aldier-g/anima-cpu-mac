@@ -101,6 +101,12 @@ test('also after a moment, and when two sets share it', async () => {
   assert.equal(prompt.peek(), '(jeans:1.3)');
 });
 
+test('words written by hand stay when all that their set added is shared with another', () => {
+  const mine = '(hoodie:1.2), sneakers';
+  assert.equal(after(mine, HOODIE, STROLL, HOODIE), `${mine}, jeans, t-shirt, backpack`);
+  assert.equal(after(mine, HOODIE, STROLL, HOODIE, STROLL, HOODIE), mine);
+});
+
 test('a set written by hand as a whole can still be taken out', () => {
   assert.equal(after(`smile, ${HOODIE}`, HOODIE), 'smile');
 });

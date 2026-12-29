@@ -231,9 +231,12 @@ export function toggleTag(value, tag) {
       }
     }
     // Only what sets added goes, the user's own words stay. Where no set added any of it
-    // (all written by hand, or the page was loaded anew) the whole set goes.
-    const added = [...parts].filter((part) => mine.has(part));
-    if (added.length) { value.v = without(text, new Set(added)); return; }
+    // (all written by hand, or the page was loaded anew) the whole set goes. Shared words count here, too:
+    // they may be all that was added, and then nothing goes yet.
+    if ([...whole].some((part) => mine.has(part))) {
+      value.v = without(text, new Set([...parts].filter((part) => mine.has(part))));
+      return;
+    }
   }
   value.v = without(text, parts);
 }
