@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -85,6 +86,7 @@ class Config:
     def __init__(self, home: Path):
         self.home = home.resolve()
         self.flags = cpu_flags()
+        self.tried: dict[tuple, bool] = {}
         self.outputs = self.home / "outputs"
         self.loras = self.home / "loras"
         self.refs = self.home / "refs"
@@ -114,9 +116,20 @@ class Config:
                 needs = set((d / ".cpu").read_text().split())
             except OSError:
                 needs = FAST_NEEDS
-            if needs <= self.flags:  # the folder may have been copied from another computer
+            if needs <= self.flags and self._starts(d / "sd-cli"):  # it may have been copied from another computer
                 return "ready"
         return "possible" if FAST_NEEDS <= self.flags else "no"
+
+    def _starts(self, program: Path) -> bool:
+        """Whether a program runs here at all: one built on a newer system does not. Tried once for every version of it."""
+        version = (str(program), program.stat().st_mtime_ns)
+        if version not in self.tried:
+            try:
+                self.tried[version] = subprocess.run([str(program), "--version"], stdin=subprocess.DEVNULL, timeout=20,
+                                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                self.tried[version] = False
+        return self.tried[version]
 
     @property
     def bin(self) -> Path:

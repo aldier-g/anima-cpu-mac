@@ -377,7 +377,8 @@ class FastEngine(Folder):
         for name in ["bin-lowmem"] + ["bin-fast"] * fast:
             (self.dir / name).mkdir(exist_ok=True)
             for program in ("sd-server", "sd-cli"):
-                (self.dir / name / program).touch()
+                (self.dir / name / program).write_text("#!/bin/sh\n")
+                (self.dir / name / program).chmod(0o755)
         if needs:
             (self.dir / "bin-fast" / ".cpu").write_text(needs)
         c = server.cfg.Config(self.dir)
@@ -396,6 +397,16 @@ class FastEngine(Folder):
         self.assertEqual(self.config("avx2").bin.name, "bin-lowmem")
         c = self.config(needs="avx512f avx512_made_up")
         self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
+
+    def test_copied_from_a_newer_system(self):
+        c = self.config()
+        program = self.dir / "bin-fast" / "sd-cli"
+        program.write_text("#!/bin/sh\necho \"version 'GLIBC_9.99' not found\" >&2; exit 1\n")
+        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
+        program.write_text("#!/bin/sh\necho x >> " + str(self.dir / "runs") + "\n")  # built again, here
+        os.utime(program, ns=(1, 1))
+        self.assertEqual((c.fast, c.fast, c.bin.name), ("ready", "ready", "bin-fast"))
+        self.assertEqual((self.dir / "runs").read_text(), "x\n")  # it is not started every time somebody asks
 
     def test_not_installed(self):
         c = self.config(fast=False)
