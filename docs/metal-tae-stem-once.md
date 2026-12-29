@@ -77,3 +77,14 @@ Metal Shader Validation. The latter's GPU compute workspace was
 141.66→142.89 MiB, so savings are not universal for every aspect ratio.
 The cropped synthetic input also matched. Direct non-contiguous graph
 inputs are deliberately excluded by the eligibility guard.
+
+The final guarded binary also produced a 1248×1824 one-step Anima refine
+PNG byte-identical to the earlier fixed OFF baseline (same prompt,
+synthetic input, seed, model and sampler). It selected stem-once; encode
+took 3.20 s, whole CLI 70.58 s in that single run. No end-to-end
+speedup is claimed from the single run. The integrated #4/#8/#9 WebUI
+suite passed 55/55 tests. All pinned SD source patches apply cleanly
+in installer order. Claude and Gemini independently reviewed the
+algorithm; the final guard checks the first pool/block configuration
+and contiguous input, shares read-only MemBlock inputs explicitly,
+and uses the same encoder exit as the ordinary path.
