@@ -55,6 +55,61 @@ tall female|背の高い女性
 petite|小柄,こがら
 muscular|筋肉質,きんにく
 beard|ひげ,髭
+3girls|女の子3人,さんにん
+3boys|男の子3人
+multiple boys|男の子たくさん,男性グループ
+crowd|群衆,人混み,ひとごみ
+couple|恋人同士,こいびと
+family|家族,かぞく
+siblings|兄弟姉妹,きょうだい
+sisters|姉妹,しまい
+twins|双子,ふたご
+mother and daughter|母と娘,母娘,おやこ
+father and daughter|父と娘,父娘
+child|子供,こども
+mature female|大人の女性,おとなのじょせい
+mature male|大人の男性,おじさま
+old man|おじいさん,老人男性
+old woman|おばあさん,老婦人
+cat girl|猫娘,ねこむすめ
+fox girl|狐娘,きつねむすめ
+wolf girl|狼娘,おおかみむすめ
+rabbit girl|うさぎ娘,兎娘
+dog girl|犬娘,いぬむすめ
+wolf tail|狼のしっぽ
+multiple tails|複数のしっぽ,九尾,きゅうび
+angel|天使,てんし
+oni|鬼,おに
+ghost|幽霊,ゆうれい,おばけ
+zombie|ゾンビ
+jiangshi|キョンシー
+demon horns|悪魔の角
+demon wings|悪魔の羽
+demon tail|悪魔のしっぽ
+fairy wings|妖精の羽
+police|警察官,けいさつ,おまわりさん
+waitress|ウェイトレス
+butler|執事,しつじ
+nun|修道女,シスター
+teacher|先生,教師,せんせい
+office lady|OL,会社員の女性
+salaryman|サラリーマン,会社員
+ballerina|バレリーナ
+cheerleader|チアリーダー
+soldier|兵士,へいし
+pirate|海賊,かいぞく
+wizard|魔法使い,まほうつかい
+queen|女王,じょおう
+king|王様,おうさま
+prince|王子様,おうじ
+gyaru|ギャル
+delinquent|不良,ヤンキー,ふりょう
+tomboy|ボーイッシュ
+tan|日焼け,ひやけ
+mole|ほくろ
+mole under eye|泣きぼくろ,目の下のほくろ
+tattoo|タトゥー,刺青
+scar|傷跡,きずあと
 # 髪型
 long hair|ロングヘア,長い髪,ながいかみ
 very long hair|とても長い髪,超ロング
@@ -98,6 +153,42 @@ hair ribbon|髪リボン
 hair bow|髪の蝶結び
 hair flower|髪に花,花飾り
 scrunchie|シュシュ
+absurdly long hair|床まで届く髪,超長髪
+very short hair|ベリーショート
+pixie cut|ピクシーカット
+inverted bob|前下がりボブ
+low ponytail|低めのポニーテール,ひとつ結び
+short ponytail|短いポニーテール
+short twintails|短いツインテール
+two side up|ツーサイドアップ
+one side up|ワンサイドアップ
+low-tied long hair|毛先近くで結んだ長髪
+side braid|横三つ編み,サイド三つ編み
+braided ponytail|三つ編みポニーテール
+braided bun|三つ編みお団子
+crown braid|編み込みカチューシャ,クラウンブレイド
+dreadlocks|ドレッドヘア
+single hair bun|ひとつお団子
+cone hair bun|とんがりお団子
+hair rings|輪っか結び
+afro|アフロ
+buzz cut|丸刈り,坊主頭,ぼうず
+topknot|ちょんまげ,まげ
+spiked hair|ツンツン髪,逆立った髪
+hair slicked back|オールバック
+pompadour|リーゼント
+parted bangs|分け前髪,センター分け
+asymmetrical bangs|アシンメトリー前髪
+crossed bangs|交差した前髪
+long bangs|長い前髪
+short bangs|短い前髪,オン眉
+hair over eyes|両目隠れ,目が隠れる前髪
+forehead|おでこ,ひたい
+hair down|髪を下ろす,下ろし髪
+hair over shoulder|肩にかかる髪
+flipped hair|外ハネ,そとはね
+wet hair|濡れ髪,ぬれがみ
+shiny hair|つやつやの髪,つや髪
 # 髪の色
 black hair|黒髪,くろかみ
 brown hair|茶髪,ちゃぱつ
@@ -119,6 +210,13 @@ multicolored hair|多色の髪,メッシュ
 two-tone hair|ツートンカラーの髪
 streaked hair|メッシュ入りの髪
 colored inner hair|インナーカラー
+dark blue hair|紺色の髪,こんいろ
+light green hair|黄緑の髪,きみどり
+light purple hair|薄紫の髪,うすむらさき
+platinum blonde hair|プラチナブロンド
+split-color hair|左右で色が違う髪,ハーフカラー
+rainbow hair|虹色の髪,にじいろ
+colored tips|毛先カラー,裾カラー
 # 目
 blue eyes|青い目,碧眼,あおいめ
 light blue eyes|水色の目
@@ -142,6 +240,21 @@ long eyelashes|長いまつげ
 tsurime|つり目
 tareme|たれ目
 eyeshadow|アイシャドウ
+aqua eyes|アクア色の瞳,青緑の目
+light brown eyes|薄茶の目,うすちゃ
+multicolored eyes|多色の瞳,グラデーションの目
+wide-eyed|見開いた目,目を丸くする
+narrowed eyes|細めた目,目を細める
+empty eyes|うつろな目,ハイライトなし,死んだ目
+sanpaku|三白眼,さんぱくがん
+@_@|ぐるぐる目,目が回る
+^_^|にこにこ目,笑い目
+>_<|ぎゅっとつぶった目
+eyelashes|まつげ,睫毛
+thick eyebrows|太眉,ふとまゆ
+short eyebrows|短い眉,麻呂眉
+bags under eyes|目のクマ
+eyeliner|アイライン
 # 表情
 smile|笑顔,えがお,微笑み
 light smile|かすかな笑み,ほほえみ
@@ -177,6 +290,44 @@ gentle smile|優しい笑み,やさしい
 bored|退屈そう,たいくつ
 nervous|緊張,きんちょう
 relaxed|くつろいだ表情,リラックス
+frown|しかめ面,眉をひそめる
+v-shaped eyebrows|つり眉,怒り眉
+furrowed brow|眉間にしわ,みけん
+raised eyebrows|眉を上げる
+worried|心配,しんぱい,不安
+confused|困惑,こんらん,戸惑う
+annoyed|いらいら,不機嫌
+disgust|嫌悪,うんざり
+panicking|慌てる,パニック,あわてる
+shouting|叫ぶ,さけぶ,大声
+clenched teeth|歯を食いしばる
+teeth|歯が見える
+parted lips|唇を少し開く,薄く開いた口
+puckered lips|唇をとがらせる,キス顔
+wavy mouth|波線の口,むずむず口
+:3|猫口,ねこぐち
+:o|ぽかんと開いた口
+:p|てへぺろ,ぺろっと
+puffy cheeks|頬をふくらませる,ぷくー
+light blush|うっすら赤い頬
+full-face blush|顔真っ赤,まっか
+blush stickers|ほっぺの赤丸,赤ほっぺ
+happy|嬉しい,うれしい,楽しい
+excited|わくわく,興奮気味
+happy tears|嬉し泣き,うれしなき
+tearing up|涙目,なみだめ
+wiping tears|涙をぬぐう
+smug|得意げ,どやっ
+evil smile|悪い笑み,悪だくみ
+sad smile|悲しげな笑み,切ない笑顔
+nervous smile|苦笑い,にがわらい
+yawning|あくび,欠伸
+tired|疲れた,つかれた
+drunk|酔っぱらい,酔う
+sigh|ため息
+thinking|考え中,かんがえる
+trembling|震える,ふるえる
+makeup|化粧,メイク,けしょう
 # 構図
 portrait|顔アップ,ポートレート
 close-up|アップ,接写
@@ -213,6 +364,32 @@ reflection|反射,映り込み
 scenery|風景,ふうけい,景色
 landscape|景観,けしき
 centered|中央に配置
+eye focus|目を強調,目元アップ
+straight-on|真正面から,まっしょうめん
+three-quarter view|斜め前から,斜め向き
+upside-down|逆さま,さかさま
+facing away|背を向ける,向こう向き
+looking at another|相手を見る,見つめる
+eye contact|見つめ合う,目が合う
+looking over eyewear|眼鏡越しに見る
+looking ahead|前を見る
+head out of frame|頭が画面外,頭見切れ
+feet out of frame|足先が画面外
+cropped torso|胸から上
+blurry foreground|前ボケ,手前ぼかし
+panorama|パノラマ
+perspective|透視図,奥行き
+vanishing point|消失点
+negative space|余白,よはく
+wide-angle|広角,こうかく
+multiple views|複数の角度,いろいろな角度
+reference sheet|設定画,三面図
+split screen|画面分割
+zoom layer|拡大背景,ズームレイヤー
+through window|窓越し,まどごし
+hand focus|手を強調
+food focus|食べ物が主役
+group picture|集合写真,しゅうごうしゃしん
 # ポーズ
 standing|立つ,たつ,立ち姿
 sitting|座る,すわる
@@ -279,6 +456,91 @@ wariza|女の子座り,ぺたん座り
 seiza|正座,せいざ
 crossed legs|脚を組む
 contrapposto|体重を片足にかける
+on side|横向きに寝る,横寝
+reclining|寄りかかって横になる,もたれて寝る
+all fours|四つん這い,よつんばい
+on one knee|片膝をつく,かたひざ
+indian style|あぐら,胡坐
+yokozuwari|横座り,お姉さん座り
+sitting on chair|椅子に座る
+sitting on bed|ベッドに座る
+sitting on stairs|階段に座る
+knees up|膝を立てる
+leg up|片脚を上げる
+standing on one leg|片足立ち,かたあしだち
+tiptoes|つま先立ち,背伸び
+against wall|壁にもたれる
+leaning on person|人に寄りかかる
+head rest|頭を手で支える
+head tilt|首をかしげる,くびかしげ
+spread arms|両腕を大きく広げる
+arms at sides|気をつけ,腕を下ろす
+hand up|手を上げる,挙手
+hands up|両手を胸元に上げる
+raised fist|こぶしを上げる,ガッツポーズ
+clenched hand|握りこぶし,こぶし
+double v|ダブルピース
+ok sign|OKサイン,オーケー
+index finger raised|人差し指を立てる
+pointing|指さす,ゆびさす
+beckoning|手招き,てまねき
+salute|敬礼,けいれい
+clapping|拍手,はくしゅ
+high five|ハイタッチ
+pinky promise|指切り,ゆびきり
+paw pose|猫の手ポーズ,にゃんこポーズ
+claw pose|がおーポーズ,爪を立てる
+finger gun|指鉄砲,ゆびでっぽう
+shrugging|肩をすくめる
+bowing|お辞儀,おじぎ
+curtsey|カーテシー
+facepalm|顔を覆う,やれやれ
+covering own mouth|口を手で覆う
+covering own ears|耳をふさぐ
+hand on own chin|あごに手を当てる
+hand on own head|頭に手を置く
+hand in own hair|髪に手を入れる
+hand on headwear|帽子を押さえる
+hands in pockets|ポケットに手を入れる
+adjusting eyewear|眼鏡を直す,眼鏡クイッ
+tying hair|髪を結ぶ
+brushing hair|髪をとかす
+holding umbrella|傘をさす
+holding book|本を持つ
+holding cup|カップを持つ
+holding phone|スマホを持つ
+holding flower|花を持つ
+holding sword|剣を持つ
+holding food|食べ物を持つ
+talking on phone|電話する,でんわ
+listening to music|音楽を聴く
+studying|勉強,べんきょう
+cleaning|掃除,そうじ
+feeding|食べさせる,あーん
+blowing bubbles|シャボン玉を吹く
+fishing|釣り,つり
+swimming|泳ぐ,およぐ
+wading|水辺を歩く,浅瀬に入る
+soaking feet|足湯,足を浸す
+riding bicycle|自転車に乗る
+driving|運転,うんてん
+climbing|登る,のぼる
+falling|落ちる,おちる
+spinning|くるくる回る,回転
+kicking|蹴る,キック
+punching|殴る,パンチ
+throwing|投げる,なげる
+battle|戦闘,せんとう,バトル
+unsheathing|抜刀,刀を抜く
+headpat|頭をなでる,なでなで
+arm hug|腕に抱きつく
+hug from behind|後ろから抱きつく,バックハグ
+back-to-back|背中合わせ,せなかあわせ
+interlocked fingers|恋人つなぎ,指を絡める
+lap pillow|膝枕,ひざまくら
+princess carry|お姫様抱っこ
+piggyback|おんぶ
+whispering|ささやく,耳打ち,ないしょ話
 # 服装
 school uniform|制服,せいふく,学生服
 serafuku|セーラー服
@@ -387,6 +649,74 @@ trench coat, scarf, boots|コート,こーと
 cardigan, blouse, long skirt|カーディガン,かーでぃがん
 t-shirt, jeans, backpack|散歩着,さんぽぎ
 sweater, beret, long skirt|ニット,にっと
+gakuran|学ラン,がくらん
+summer uniform|夏服,なつふく
+winter uniform|冬の制服
+track jacket|ジャージ,ジャージ上着
+track pants|ジャージズボン
+sportswear|スポーツウェア
+baseball uniform|野球ユニフォーム
+tuxedo|タキシード
+collared shirt|襟付きシャツ,ワイシャツ
+polo shirt|ポロシャツ
+tank top|タンクトップ
+camisole|キャミソール
+crop top|へそ出しトップス,クロップド丈
+sweater vest|ニットベスト
+aran sweater|ケーブルニット,アラン編み
+ribbed sweater|リブニット
+oversized clothes|オーバーサイズ,ぶかぶか
+bomber jacket|ボンバージャケット,ブルゾン
+denim jacket|デニムジャケット,Gジャン
+raincoat|レインコート,カッパ,雨合羽
+duffel coat|ダッフルコート
+fur-trimmed coat|ファー付きコート
+winter clothes|冬の装い,防寒着
+poncho|ポンチョ
+shawl|ショール
+capelet|ケープ
+sweater dress|ニットワンピース
+pinafore dress|ジャンパースカート,ジャンスカ
+strapless dress|肩紐なしドレス
+blue dress|青いドレス
+red dress|赤いドレス
+suspender skirt|サスペンダースカート,吊りスカート
+suspenders|サスペンダー
+denim shorts|デニムショートパンツ
+leggings|レギンス
+baggy pants|ゆったりズボン,バギーパンツ
+black kimono|黒い着物
+hanten (clothes)|半纏,はんてん,どてら
+happi|法被,はっぴ
+hanbok|韓服,チマチョゴリ
+one-piece swimsuit|ワンピース水着
+bikini|ビキニ
+bathrobe|バスローブ
+nightgown|ネグリジェ,寝間着
+kigurumi|着ぐるみ
+tutu|チュチュ
+spacesuit|宇宙服,うちゅうふく
+japanese armor|甲冑,かっちゅう
+santa costume|サンタ服
+halloween costume|ハロウィン仮装,仮装
+puffy sleeves|パフスリーブ,ふくらんだ袖
+detached sleeves|付け袖,つけそで
+sleeves rolled up|腕まくり,うでまくり
+see-through sleeves|透け袖,シースルー袖
+fur trim|ファー,毛皮の縁取り
+white socks|白ソックス
+loose socks|ルーズソックス
+striped thighhighs|しましまニーハイ
+white pantyhose|白タイツ
+mary janes|ストラップシューズ,メリージェーン
+slippers|スリッパ
+uwabaki|上履き,うわばき
+platform footwear|厚底靴,あつぞこ
+knee boots|ロングブーツ
+rubber boots|長靴,ながぐつ
+mittens|ミトン
+camouflage|迷彩柄,めいさい
+leopard print|ヒョウ柄
 # 小物
 glasses|眼鏡,めがね
 round eyewear|丸眼鏡
@@ -831,6 +1161,42 @@ christmas|クリスマス
 halloween|ハロウィン
 new year|お正月,新年
 valentine|バレンタイン
+twilight|薄明,はくめい
+evening|夕方,ゆうがた
+morning|朝,あさ
+midnight|真夜中,まよなか
+orange sky|オレンジの空,茜空
+pink sky|ピンクの空
+purple sky|紫の空
+gradient sky|グラデーションの空
+cumulonimbus cloud|入道雲,にゅうどうぐも
+sun|太陽,たいよう
+red moon|赤い月,ブラッドムーン
+eclipse|日食,月食,にっしょく
+constellation|星座
+storm|嵐,あらし
+blizzard|吹雪,ふぶき
+snowflakes|雪の結晶,ゆきのけっしょう
+icicle|つらら,氷柱
+mist|もや,靄
+overcast|どんよりした空,曇天
+heat haze|陽炎,かげろう
+shade|日陰,ひかげ
+tree shade|木陰,こかげ
+shadow|影,かげ
+light|光,ひかり
+glowing|発光,ひかる
+spotlight|スポットライト
+stage lights|舞台照明
+city lights|街明かり,まちあかり
+sidelighting|横からの光,サイドライト
+underlighting|下からの光
+dim lighting|薄暗い,うすぐらい
+dark|暗い,くらい
+warm lighting|暖かい光,暖色の光
+caustics|水面の光の揺らぎ
+confetti|紙吹雪,かみふぶき
+embers|火の粉,ひのこ
 # 画風
 masterpiece|傑作,最高傑作
 best quality|最高画質
@@ -870,6 +1236,40 @@ comic|漫画風,コマ割り
 game cg|ゲームCG風
 concept art|コンセプトアート
 isometric|アイソメトリック
+traditional media|手描き風,アナログ
+colored pencil (medium)|色鉛筆,いろえんぴつ
+graphite (medium)|鉛筆画
+marker (medium)|マーカー画
+pastel (medium)|パステル画
+acrylic paint (medium)|アクリル画
+gouache (medium)|ガッシュ,不透明水彩
+nihonga|日本画,にほんが
+stained glass|ステンドグラス
+3d|3DCG,立体
+realistic|リアル,写実的
+photorealistic|写真のようにリアル,フォトリアル
+photo (medium)|実写,写真風
+thick outlines|太い輪郭線,太線
+no lineart|線なし,主線なし
+colorful|カラフル,色とりどり
+sepia|セピア
+spot color|差し色,一部だけ色付き
+partially colored|部分着色
+dark theme|暗い雰囲気,ダーク
+halftone|網点,ハーフトーン
+screentones|スクリーントーン
+hatching (texture)|斜線の影,ハッチング
+art nouveau|アールヌーヴォー
+art deco|アールデコ
+pop art|ポップアート
+abstract|抽象画,ちゅうしょう
+1970s (style)|70年代風
+2000s (style)|2000年代風
+vaporwave|ヴェイパーウェイブ
+glitch|グリッチ,ノイズ
+album cover|ジャケット絵,アルバムジャケット
+4koma|4コマ漫画,よんこま
+children's book illustration|絵本風,えほん
 # 生き物
 cat|猫,ねこ
 black cat|黒猫,くろねこ
