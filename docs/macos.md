@@ -30,8 +30,7 @@ overwriting them, and preserves previous binaries during an engine upgrade. Mode
 generated media are **not** included in this repository. Each model's original license and terms
 apply. The code retains the upstream license notices.
 
-The native build excludes WebP/WebM and the C++ server's bundled frontend. PNG is the tested
-image output; the Python WebUI needs no third-party Python packages.
+The native build includes pinned libwebp (for WebUI thumbnails and WebP output) and excludes WebM and the C++ server's bundled frontend. PNG and WebP are available; the Python WebUI needs no third-party Python packages.
 On a fresh installation the Linux-specific resource monitor is disabled, CPU threads are set to
 four, and models unload when the queue becomes idle. Existing user setting files are preserved.
 
