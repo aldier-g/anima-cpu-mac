@@ -3,7 +3,7 @@ import { h, effect, computed, signal, icon, t, duration, stored, key, untracked,
 import { server, queue, form, count, endless, formTime, effortTimes, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
   loras, presets, pictures, changedAt, api, failed, toast, values, fill, live, replaced } from './store.js';
 import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
-import { promptBox, words, hasTag, toggleTag } from './editor.js';
+import { promptBox, words, hasTag, toggleTag, without } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
 import { pickLora, pickReference, pickInit, paintMask, loraCover } from './pickers.js';
 
@@ -28,7 +28,7 @@ export function composer() {
         h('div.ink-foot',
           h('button.chip', { type: 'button', 'aria-pressed': () => (form.prefix.v ? 'true' : 'false'), title: () => t('先頭に付ける言葉: {x}', { x: form.prefix.v || stored('prefix') || QUALITY }), onclick: () => togglePrefix() }, icon('star', 14), t('品質タグ')),
           h('span.fill'),
-          () => (form.prompt.v ? iconButton('x', t('消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
+          () => (form.prompt.v ? iconButton('x', t('プロンプトをすべて消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
       h('div.tools',
         button('tag', t('タグ'), (e) => (docked.peek() ? dock(false) : openTags(e.currentTarget)), { title: t('日本語のタグ一覧から選ぶ'), class: 'btn tag-open', 'aria-expanded': () => (band.v ? String(docked.v) : null) }),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
@@ -195,17 +195,28 @@ export function stopMenu(e) {
 // --- choosing tags ---
 function selectedTags() {
   const ready = signal(false);
-  loadTags().then(() => { ready.v = true; });
+  let known = new Set();                   // every word of the dictionary, those inside sets included
+  loadTags().then(() => { known = new Set(tags.list.flatMap((item) => words(item.tag))); ready.v = true; });
   const list = computed(() => [...new Set(words(form.prompt.v))]);
+  // Takes out the dictionary's tags only: what the user wrote in their own words stays.
+  const clear = () => {
+    const was = values();
+    form.prompt.v = without(was.prompt, known);
+    replaced(was, form.prompt.peek().trim() ? t('選択中のタグを外しました。自由入力は残しています') : t('選択中のタグを外しました'));
+  };
+  const chips = h('div', () => list.v.map((tag) => {
+    const label = (ready.v && lang === 'ja' && tags.byTag.get(tag)?.ja[0]) || tag;
+    return h('button.chip', { type: 'button', title: tag, 'aria-label': label + ' ' + t('外す'), onclick: () => toggleTag(form.prompt, tag) }, label, icon('x', 14));
+  }));
+  let length = 0;
+  effect(() => { const n = list.v.length; if (n > length) chips.scrollTop = chips.scrollHeight; length = n; });  // a new tag comes last: keep it in sight
   return h('div.selected-tags', { hidden: () => !list.v.length },
     h('button.tag-count', { type: 'button', title: t('日本語のタグ一覧から選ぶ'), onclick: (e) => {
       const tag = list.peek().findLast((word) => tags.byTag.has(word));
       openTags(e.currentTarget, tags.byTag.get(tag)?.group);
     } }, icon('tag', 14), () => t('{n}件', { n: list.v.length })),
-    h('div', () => list.v.map((tag) => {
-      const label = (ready.v && lang === 'ja' && tags.byTag.get(tag)?.ja[0]) || tag;
-      return h('button.chip', { type: 'button', title: tag, 'aria-label': label + ' ' + t('外す'), onclick: () => toggleTag(form.prompt, tag) }, label, icon('x', 14));
-    })));
+    chips,
+    h('button.tag-clear', { type: 'button', title: t('選択中のタグをすべて外す(自由入力は残ります)'), disabled: () => !ready.v || !list.v.some((tag) => known.has(tag)), onclick: clear }, t('クリア')));
 }
 
 const tagGroup = signal('人物');

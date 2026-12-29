@@ -158,8 +158,10 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .ink-foot { display: flex; align-items: center; padding: 0 8px 8px 9px; min-height: 32px; }
 .selected-tags { display: flex; align-items: center; gap: 8px; padding: 0 9px 8px; }
 .tag-count { flex: none; display: flex; align-items: center; gap: 4px; min-height: 44px; color: var(--ac); font-weight: 600; }
-.selected-tags > div { display: flex; gap: 5px; overflow-x: auto; }
+.selected-tags > div { flex: 1; min-width: 0; display: flex; gap: 5px; overflow-x: auto; }
 .selected-tags .chip { flex: none; }
+.tag-clear { flex: none; min-height: 44px; padding: 0 4px; color: var(--ac-tx); font-weight: 600; white-space: nowrap; }
+.tag-clear:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .tools { display: grid; grid-template-columns: repeat(4, minmax(max-content, 1fr)); gap: 2px; margin-top: -8px; }
 .tools .btn { flex-direction: column; justify-content: center; gap: 2px; height: 48px; padding: 0; background: none; box-shadow: none; color: var(--tx-2); font-size: 12.5px; }
 .tools .btn:hover { background: var(--raised); color: var(--tx); }
@@ -499,8 +501,13 @@ input, textarea, select { font-size: 16px !important; }
   .strip .waiting { align-items: center; padding: 6px 12px; } .mini { width: 64px; }
   .view:not(.loading-images) .strip:not(:has(.mini, .waiting)) { display: none; }
   .ink .prompt { min-height: 180px; }
-  .selected-tags { align-items: flex-start; } .selected-tags > div { flex: 1; min-width: 0; flex-wrap: wrap; overflow: visible; }
+  /* The count and "clear" stay on a line of their own; the tags scroll below it. The cut-off fourth row shows that there is more. */
+  .selected-tags { display: grid; grid-template: "count clear" auto "chips chips" auto / minmax(0, 1fr) auto; gap: 2px 8px; }
+  .selected-tags .tag-count { grid-area: count; justify-self: start; min-height: 28px; } .tag-clear { grid-area: clear; min-height: 28px; }
+  .selected-tags > div { grid-area: chips; flex-wrap: wrap; align-content: flex-start; max-height: 106px; overflow: hidden auto; }
+  .selected-tags .chip { min-height: 26px; padding: 0 7px; font-size: 12.5px; }
 }
+@media (min-width: 861px) and (pointer: coarse) { .selected-tags .tag-count, .tag-clear { min-height: 44px; } .selected-tags .chip { min-height: 36px; } .selected-tags > div { max-height: 142px; } }
 @media (min-width: 1181px) {
   .drawing:has(> .tagdock:not([hidden])) { grid-template: "form tags stage" minmax(0, 1fr) "form tags strip" auto / 376px var(--dock) minmax(0, 1fr); }
   .tagdock { grid-area: tags; display: block; min-width: 0; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }

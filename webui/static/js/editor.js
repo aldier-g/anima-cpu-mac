@@ -51,11 +51,7 @@ export function promptBox({ value, placeholder, label, small = false }) {
       const existing = words(area.value.slice(0, k.start) + ',' + area.value.slice(end));
       tag = words(tag).filter((part) => !existing.includes(part)).join(', ');
     }
-    const insert = tag && tag + (/^\s*[,|})]/.test(rest) ? '' : ', ');
-    const next = area.value.slice(0, k.start) + insert + area.value.slice(end);
-    const replaced = replaceSignature(next, tag);
-    if (replaced === next) put(k.start, end, insert);
-    else put(0, area.value.length, replaced);
+    put(k.start, end, tag && tag + (/^\s*[,|})]/.test(rest) ? '' : ', '));
     return close();
   }
   async function offer() {
@@ -154,7 +150,13 @@ export function toggleTag(value, tag) {
   if (!parts.size) return;
   const missing = [...parts].filter((part) => !list.includes(part));
   if (missing.length) {
-    const base = (parts.size === 1 ? replaceSignature(text, missing[0]) : text).replace(/[\s,]+$/, '');
+    // A chosen hairstyle replaces a bundle's signature hairstyle (fixed traits stay).
+    const SIGNATURE = ['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair'];
+    const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
+    let base = text.replace(/[\s,]+$/, '');
+    if (parts.size === 1 && HAIR.test([...parts][0])) {
+      base = base.split(',').filter((w) => !SIGNATURE.includes(word(w)) || parts.has(word(w))).join(',').replace(/[\s,]+$/, '');
+    }
     value.v = [base, ...missing].filter(Boolean).join(', ');
     return;
   }
@@ -166,30 +168,10 @@ export function toggleTag(value, tag) {
       }
     }
   }
-  value.v = withoutTags(text, parts);
+  value.v = without(text, parts);
 }
-
-// Only replace a signature belonging to a complete character set.
-const SIGNATURE = new Set(['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair']);
-const HAIRSTYLE = new Set([
-  ...SIGNATURE, 'long hair', 'very long hair', 'short hair', 'straight hair', 'curly hair', 'drill hair', 'messy hair',
-  'bob cut', 'wolf cut', 'ponytail', 'side ponytail', 'twintails', 'low twintails', 'braid', 'twin braids', 'single braid',
-  'french braid', 'hair bun', 'double bun', 'half updo', 'updo', 'undercut', 'afro', 'mohawk',
-]);
-function replaceSignature(text, tag) {
-  if (!HAIRSTYLE.has(tag)) return text;
-  const list = words(text);
-  const remove = new Set();
-  for (const item of tags.groups.find((g) => g.name === 'キャラセット')?.list || []) {
-    if (!hasTag(list, item.tag)) continue;
-    for (const part of words(item.tag)) {
-      if (part !== tag && SIGNATURE.has(part)) remove.add(part);
-    }
-  }
-  return remove.size ? withoutTags(text, remove) : text;
-}
-
-function withoutTags(text, parts) {
+// The text without some words; everything else stays as it was written.
+export function without(text, parts) {
   return text.split('\n').flatMap((line) => {
     const kept = line.split(',').filter((w) => !parts.has(word(w))).join(',');
     if (kept === line) return [line];
