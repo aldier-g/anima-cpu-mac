@@ -1,0 +1,266 @@
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -15,6 +15,9 @@
+ #include <thread>
+ #include <unordered_map>
+ #include <vector>
++#ifdef __APPLE__
++#include <unistd.h>
++#endif
+ 
+ #include "core/file_access.h"
+ #include "core/util.h"
+@@ -1010,6 +1013,7 @@
+     std::vector<MmapTensorStore> result;
+     uint64_t mapped_bytes = 0;
+     size_t mapped_tensors = 0;
++    size_t mapped_files = 0;
+ 
+     LOG_VERBOSE("memory-mapping tensors...");
+ 
+@@ -1019,6 +1023,114 @@
+         if (!fdata.mmbuffer)
+             continue;
+ 
++#ifdef __APPLE__
++        // On ordinary Anima Metal requests, map just the page ranges used by this
++        // preparation. Do not hold a strong reference at the loader: parameter
++        // storage blocks own these buffers and may release them after use.
++        const char* phase_flag = std::getenv("ANIMA_METAL_PHASE_MMAP");
++        auto reg = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++        const bool phase_mmap = phase_flag && std::string(phase_flag) == "1" &&
++                                !writable_mmap && reg && std::string(ggml_backend_reg_name(reg)) == "MTL" &&
++                                version_ == VERSION_ANIMA && std::filesystem::path(fdata.path).extension() == ".gguf" &&
++                                fdata.device_mmbuffers.empty() &&
++                                std::any_of(fdata.tensors.begin(), fdata.tensors.end(), [](const auto& t) {
++                                    return t.name.find("llm_adapter") != std::string::npos;
++                                }) &&
++                                std::any_of(fdata.tensors.begin(), fdata.tensors.end(), [](const auto& t) {
++                                    return t.name.find("adaln_modulation") != std::string::npos;
++                                });
++        if (phase_mmap) {
++            struct Entry {
++                ggml_tensor* tensor;
++                size_t begin;
++                size_t bytes;
++            };
++            struct Range {
++                size_t begin, end, max_tensor;
++                std::vector<Entry> entries;
++            };
++            std::vector<Entry> entries;
++            const size_t file_size = fdata.mmapped->size();
++            const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
++            for (const auto& ts : fdata.tensors) {
++                bool ignored = false;
++                for (const auto& prefix : ignore_tensors)
++                    if (starts_with(ts.name, prefix)) { ignored = true; break; }
++                if (ignored) continue;
++                auto it = tensors.find(ts.name);
++                if (it == tensors.end() || !it->second) continue;
++                auto* dst = it->second;
++                if (ts.is_f64 || ts.is_i64 || ts.is_f8_e4m3 || ts.is_f8_e5m2 || ts.type != dst->type ||
++                    ts.ne[0] != dst->ne[0] || ts.ne[1] != dst->ne[1] ||
++                    ts.ne[2] != dst->ne[2] || ts.ne[3] != dst->ne[3] ||
++                    ts.nbytes() <= 0 || static_cast<size_t>(ts.nbytes()) != ggml_nbytes(dst) ||
++                    ts.offset > file_size || static_cast<size_t>(ts.nbytes()) > file_size - ts.offset ||
++                    ts.offset % 32 != 0) continue;
++                entries.push_back({dst, static_cast<size_t>(ts.offset), static_cast<size_t>(ts.nbytes())});
++            }
++            std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.begin < b.begin; });
++            std::vector<Range> ranges;
++            if (page > 0 && page <= 65536) {
++                for (auto e : entries) {
++                    size_t begin = e.begin / page * page;
++                    size_t end_raw = e.begin + e.bytes;
++                    size_t end = end_raw + std::min(file_size - end_raw, (page - end_raw % page) % page);
++                    if (!ranges.empty() && begin <= ranges.back().end) {
++                        auto& r = ranges.back();
++                        r.end = std::max(r.end, end);
++                        r.max_tensor = std::max(r.max_tensor, e.bytes);
++                        r.entries.push_back(e);
++                    } else {
++                        ranges.push_back({begin, end, e.bytes, {e}});
++                    }
++                }
++            }
++            // Avoid an explosion of tiny Metal buffers on unfamiliar model layouts.
++            if (!entries.empty() && !ranges.empty() && ranges.size() <= 96) {
++                std::vector<std::shared_ptr<struct ggml_backend_buffer>> buffers;
++                size_t mapped_span = 0;
++                bool ok = true;
++                for (const auto& r : ranges) {
++                    auto* expected_base = fdata.mmapped->writable_data() + r.begin;
++                    auto* raw = sd_backend_dev_buffer_from_host_ptr(device, expected_base, r.end - r.begin, r.max_tensor);
++                    if (!raw) { ok = false; break; }
++                    buffers.emplace_back(raw, ggml_backend_buffer_free);
++                    const size_t align = ggml_backend_buffer_get_alignment(raw);
++                    if (ggml_backend_buffer_get_base(raw) != expected_base ||
++                        std::any_of(r.entries.begin(), r.entries.end(), [&](const Entry& e) {
++                            return align > 1 && reinterpret_cast<uintptr_t>(fdata.mmapped->data() + e.begin) % align != 0;
++                        })) { ok = false; break; }
++                    mapped_span += r.end - r.begin;
++                }
++                if (ok) {
++                    fdata.phase_mmbuffers.erase(std::remove_if(fdata.phase_mmbuffers.begin(), fdata.phase_mmbuffers.end(),
++                        [](const auto& weak) { return weak.expired(); }), fdata.phase_mmbuffers.end());
++                    for (size_t i = 0; i < ranges.size(); ++i) {
++                        for (auto e : ranges[i].entries) {
++                            e.tensor->buffer = buffers[i].get();
++                            e.tensor->data = fdata.mmapped->writable_data() + e.begin;
++                            mapped_bytes += e.bytes;
++                            ++mapped_tensors;
++                        }
++                        fdata.phase_mmbuffers.push_back(buffers[i]);
++                        result.push_back({fdata.mmapped, buffers[i]});
++                    }
++                    ++mapped_files;
++                    size_t free = 0, total = 0;
++                    ggml_backend_dev_memory(device, &free, &total);
++                    LOG_INFO("Anima Metal phase mmap: %zu ranges, %.2f MiB mapped, device used %.2f MiB",
++                             ranges.size(), mapped_span / 1048576.0, (total - std::min(free, total)) / 1048576.0);
++                    continue;
++                }
++                LOG_WARN("Anima Metal phase mmap failed, copying this group's weights instead");
++            }
++            // The caller allocates and reads any unbound tensors through its
++            // ordinary path, including ineligible tensors or failed ranges.
++            // Never add a whole-file mapping while another phase is mapped.
++            continue;
++        }
++#endif
++
+         // Wrapped on first use: a device buffer makes the whole file resident on that device.
+         std::shared_ptr<struct ggml_backend_buffer> file_buffer = device == nullptr ? fdata.mmbuffer : nullptr;
+         bool file_unmappable                                    = false;
+@@ -1123,6 +1235,7 @@
+ 
+         if (file_mapped_bytes > 0) {
+             mapped_tensors += file_mapped_tensors;
++            ++mapped_files;
+             mapped_bytes += file_mapped_bytes;
+             result.push_back({fdata.mmapped, file_buffer});
+         }
+@@ -1133,7 +1246,7 @@
+ 
+     LOG_INFO("memory-mapped %zu tensors in %zu files (%.2f MB), taking %.2fs",
+              mapped_tensors,
+-             result.size(),
++             mapped_files,
+              mapped_bytes / (1024.0 * 1024.0),
+              duration_ms / 1000.0);
+ 
+@@ -1152,6 +1265,8 @@
+ 
+ static bool file_has_mmap_buffer(const ModelFileData& file, ggml_backend_buffer_t buffer) {
+     return buffer && (buffer == file.mmbuffer.get() ||
++                      std::any_of(file.phase_mmbuffers.begin(), file.phase_mmbuffers.end(),
++                                  [buffer](const auto& entry) { return entry.lock().get() == buffer; }) ||
+                       std::any_of(file.device_mmbuffers.begin(), file.device_mmbuffers.end(),
+                                   [buffer](const auto& entry) { return entry.second.get() == buffer; }));
+ }
+--- a/src/model_loader.h
++++ b/src/model_loader.h
+@@ -30,6 +30,8 @@
+     std::shared_ptr<struct ggml_backend_buffer> mmbuffer;
+     // mmapped wrapped by devices that can use host memory in place (buffer_from_host_ptr)
+     std::map<ggml_backend_dev_t, std::shared_ptr<struct ggml_backend_buffer>> device_mmbuffers;
++    // Phase-scoped device mappings are owned only by their MmapTensorStore.
++    std::vector<std::weak_ptr<struct ggml_backend_buffer>> phase_mmbuffers;
+     bool is_zip;
+ };
+ 
+--- a/src/model/diffusion/anima.hpp
++++ b/src/model/diffusion/anima.hpp
+@@ -8,6 +8,7 @@
+ #include <utility>
+ #include <vector>
+ #include "core/pe_cache.h"
++#include "weights/residency.h"
+ #include "model/diffusion/anima_lowmem.hpp"
+ 
+ #include "model/common/block.hpp"
+@@ -1006,6 +1007,29 @@
+                 size_t mapped = 0;
+                 for (const auto& [n, f] : snapref_files_) mapped += f->bytes();
+                 lowmem_.after_prepare(params, int(config.num_layers), mapped);
++#ifdef __APPLE__
++                const char* phase_flag = std::getenv("ANIMA_METAL_PHASE_MMAP");
++                if (phase_flag && std::string(phase_flag) == "1" && sd_backend_is(runtime_backend, "MTL") &&
++                    snapref_files_.empty()) {
++                    if (auto manager = residency_manager.lock()) {
++                        std::vector<ggml_tensor*> once;
++                        for (const auto& [name, tensor] : params) {
++                            if (name.find("llm_adapter") != std::string::npos || name.find("t_embedder") != std::string::npos ||
++                                name.find("t_embedding_norm") != std::string::npos ||
++                                name.find("adaln_modulation") != std::string::npos)
++                                once.push_back(tensor);
++                        }
++                        const auto device = ggml_backend_get_device(runtime_backend);
++                        size_t free_before = 0, free_after = 0, total = 0;
++                        ggml_backend_dev_memory(device, &free_before, &total);
++                        size_t released = manager->residency().release_anima_once(once, runtime_backend);
++                        ggml_backend_dev_memory(device, &free_after, &total);
++                        LOG_INFO("Anima Metal once weights released %.2f MiB; device used %.2f -> %.2f MiB",
++                                 released / 1048576.0, (total - std::min(total, free_before)) / 1048576.0,
++                                 (total - std::min(total, free_after)) / 1048576.0);
++                    }
++                }
++#endif
+             }
+             return true;
+         }
+--- a/src/weights/residency.h
++++ b/src/weights/residency.h
+@@ -118,6 +118,7 @@
+         AllocStatus prepare(const std::vector<ggml_tensor*>& tensors, bool prefetch_upload = false);
+         void release(const std::vector<ggml_tensor*>& tensors);
+         void evict_session_copies(const std::vector<ggml_tensor*>& tensors);
++        size_t release_anima_once(const std::vector<ggml_tensor*>& tensors, ggml_backend_t backend);
+         bool assign_compute_backend(const std::vector<ggml_tensor*>& tensors, ggml_backend_t compute_backend);
+         ggml_tensor* resolve_param_tensor(ggml_tensor* tensor) const;
+ 
+--- a/src/weights/residency.cpp
++++ b/src/weights/residency.cpp
+@@ -253,6 +253,41 @@
+         return true;
+     }
+ 
++    size_t Residency::release_anima_once(const std::vector<ggml_tensor*>& tensors, ggml_backend_t backend) {
++        if (!backend || !sd_backend_is(backend, "MTL")) return 0;
++        std::unordered_set<TensorState*> targets;
++        for (auto* tensor : tensors) {
++            const auto found = store_.tensor_index().find(tensor);
++            if (found == store_.tensor_index().end()) continue;
++            auto* state = found->second;
++            if (state && state->loaded() && state->compute_backend == backend && state->resource &&
++                !state->resource->has_loras_ && !state->resource->applying_loras_ &&
++                state->source_file == 0 && state->sources.size() == 1 &&
++                !state->staged() && state->pin_count() == 0 && !state->tensor->view_src)
++                targets.insert(state);
++        }
++        // Drop whole non-shared mapping blocks only. Never invalidate an
++        // unrelated weight or another graph's active lease.
++        std::unordered_set<TensorState*> release;
++        size_t bytes = 0;
++        for (const auto& block : store_.storage_blocks()) {
++            if (!block || block->buffer != nullptr || block->shared || block->mmap_tensor_stores.empty() || block->states.empty()) continue;
++            if (!std::all_of(block->states.begin(), block->states.end(),
++                             [&](auto* state) { return targets.count(state) != 0; })) continue;
++            const auto whole_file_buffers = block->states.front()->resource->model_loader_.get_device_mmap_buffers();
++            if (std::any_of(block->mmap_tensor_stores.begin(), block->mmap_tensor_stores.end(), [&](const auto& mapping) {
++                    return std::find(whole_file_buffers.begin(), whole_file_buffers.end(), mapping.mmbuffer.get()) != whole_file_buffers.end();
++                })) continue;
++            for (auto* state : block->states) release.insert(state);
++            for (const auto& mapping : block->mmap_tensor_stores)
++                bytes += ggml_backend_buffer_get_size(mapping.mmbuffer.get());
++        }
++        if (release.empty()) return 0;
++        ggml_backend_synchronize(backend);
++        if (!unregister(release, nullptr, true)) return 0;
++        return bytes;
++    }
++
+     size_t Residency::next_weight_use(const TensorState& state) const {
+         if (planned_next_use_.empty())
+             return 0;

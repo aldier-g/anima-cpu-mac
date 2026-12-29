@@ -35,6 +35,7 @@ git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_cpu_opt.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-wide-mm.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-bands.patch"
+git -C "$WORK/src" apply "$ROOT/patches/macos-metal-phase-mmap.patch"
 "$CMAKE" -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DSD_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
   -DSD_OPENSSL=OFF -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_WEBP=OFF -DSD_WEBM=OFF \
