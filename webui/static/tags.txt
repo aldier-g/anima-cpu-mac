@@ -374,6 +374,15 @@ plaid|チェック柄
 striped|ストライプ,縞模様
 polka dot|水玉模様
 floral print|花柄,はながら
+down jacket, scarf, gloves, boots|冬服,ふゆふく
+school uniform, white shirt, pleated skirt, loafers|制服,せいふく
+hoodie, jeans, sneakers|パーカー,ぱーかー
+white dress, straw hat, sandals|ワンピース,わんぴーす
+yukata, obi, sandals|浴衣,ゆかた
+trench coat, scarf, boots|コート,こーと
+cardigan, blouse, long skirt|カーディガン,かーでぃがん
+t-shirt, jeans, backpack|散歩着,さんぽぎ
+sweater, beret, long skirt|ニット,にっと
 # 小物
 glasses|眼鏡,めがね
 round eyewear|丸眼鏡
@@ -676,13 +685,3 @@ bubble tea|タピオカ
 black hair, blue eyes, wavy hair|黒髪のウェーブ
 brown hair, green eyes, high ponytail|茶髪のポニーテール
 
-# 衣装セット
-down jacket, scarf, gloves, boots|冬服,ふゆふく
-school uniform, white shirt, pleated skirt, loafers|制服,せいふく
-hoodie, jeans, sneakers|パーカー,ぱーかー
-white dress, straw hat, sandals|ワンピース,わんぴーす
-yukata, obi, sandals|浴衣,ゆかた
-trench coat, scarf, boots|コート,こーと
-cardigan, blouse, long skirt|カーディガン,かーでぃがん
-t-shirt, jeans, backpack|散歩着,さんぽぎ
-sweater, beret, long skirt|ニット,にっと
