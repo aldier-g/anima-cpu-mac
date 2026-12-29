@@ -55,8 +55,8 @@ export const openSettings = panel((which) => {
       line('nice', '譲る度合い', slider(s('nice'), { min: 0, max: 19 }), '大きいほど、ほかのプログラムを優先します'),
       line('keep_alive', 'モデルを残す時間', select(s('keep_alive'), [[-1, t('自動(メモリに余裕があれば 10 分)')], [0, t('描き終わったらすぐ手放す')], [5, t('{n}分', { n: 5 })], [10, t('{n}分', { n: 10 })], [30, t('{n}分', { n: 30 })], [120, t('{n}分', { n: 120 })], [1440, t('ずっと')]]), '残しておくと、次の 1 枚がすぐ始まります'),
       server.v.models.length > 1 ? line('model', 'モデル', select(s('model'), server.v.models.map((m) => [m, m]))) : row(t('モデル'), h('span.dim', settings.v.model)),
-      line('decoder', '画像への変換', segmented(s('decoder'), [['tae', t('軽い')], ['vae', t('高画質')]]), '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)'),
-      line('tiling', '変換を分割する', toggle(s('tiling')), 'sd-cli の --vae-tiling。切っていても、メモリが足りないときは自動で分割します'),
+      line('decoder', '画像への変換', segmented(s('decoder'), [['tae', t('軽い')], ['vae', t('高画質')]]), cpu.platform === 'darwin' ? 'Mac では軽い変換を Metal で行います。高画質は CPU を使い、時間とメモリの負担が大きくなります。8 GB の Mac では軽い変換を推奨します' : '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)'),
+      line('tiling', '変換を分割する', toggle(s('tiling')), cpu.platform === 'darwin' ? '検証済みの軽い Metal 変換は画質維持のため自動分割しません。ほかの変換はメモリが足りないときに自動で分割します' : 'sd-cli の --vae-tiling。切っていても、メモリが足りないときは自動で分割します'),
       h('h4', t('sd-cli の環境変数と同じもの')),
       line('lowmem', '省メモリ動作', toggle(s('lowmem')), 'SD_ANIMA_LOWMEM。切る利点は通常ありません'),
       line('ram_mb', '重みに使うメモリ(MB)', slider(s('ram_mb'), { min: 0, max: 4000, step: 100, auto: [0, t('自動')] }), 'SD_ANIMA_RAM_MB。0 で自動。足りない分はディスクから読みます'),
@@ -78,7 +78,8 @@ export const openSettings = panel((which) => {
     ['bolt', t('キー操作'), keyList],
     ['info', t('この WebUI について'), () => [
       h('p.say', `anima-cpu v${server.v.version}`),
-      h('p.fine', t('Anima のイラストを CPU だけで描く、非公式のツールです。Anima の開発元(CircleStone Labs)、stable-diffusion.cpp、SnapRef とは関係ありません。')),
+      h('p.fine', t('Anima のイラストをこのパソコンだけで描く、非公式のツールです。Anima の開発元(CircleStone Labs)、stable-diffusion.cpp、SnapRef とは関係ありません。')),
+      cpu.platform === 'darwin' ? h('p.fine', t('Mac の Metal(GPU)で高速に描きます。')) : null,
       h('p.fine', t('モデルと LoRA は非商用のみ(CircleStone Labs Non-Commercial License)。生成した画像は商用にも使えるとされています。詳しくは公式のモデルカードを確認してください。')),
       h('p.fine', t('外部への通信はしません。画像も設定も、このパソコンの中だけにあります。'))]]];
   dialog(t('設定'), h('div.settings', h('nav', pages.map(([name, text], i) => h('button', { type: 'button', 'aria-current': () => (at.v === i ? 'true' : 'false'), onclick: () => { at.v = i; } }, icon(name), text))), h('div.settings-in', () => pages[at.v][2]())), { cls: 'wide tall' });

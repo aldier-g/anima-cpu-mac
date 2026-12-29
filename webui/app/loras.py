@@ -74,6 +74,7 @@ class Loras:
                     seen.add(real)
                     dirs[:] = [d for d in dirs if not d.startswith(".")
                                and Path(root, d) != self.config.loras / convert_lora.CONVERTED_DIR]
+                    files = set(names)
                     for name in sorted(names):
                         path = Path(root, name)
                         if not name.endswith(".safetensors") or not path.is_file():
@@ -84,7 +85,10 @@ class Loras:
                         old = found.get(info["id"])
                         # the file the user put there names the LoRA; a copy in the engine's own format may stand beside it
                         if not old or (old["format"] == "sdcpp" and info["format"] != "sdcpp"):
-                            found[info["id"]] = {**info, "path": str(path), "name": path.stem}
+                            cover = next((p for ext in (".png", ".jpg", ".jpeg", ".webp")
+                                          if (p := path.with_suffix(ext)).name in files
+                                          and not p.is_symlink() and p.is_file()), None)
+                            found[info["id"]] = {**info, "path": str(path), "name": path.stem, "cover": cover}
             self.items = found
         return self.list()
 
@@ -93,6 +97,7 @@ class Loras:
         for i in self.items.values():
             note = self.notes.get(i["id"], {})
             out.append({"id": i["id"], "name": i["name"], "alias": note.get("alias", ""), "format": i["format"],
+                        "cover": i["cover"] is not None,
                         "bytes": i["bytes"], "rank": i["rank"], "tags": i["tags"], "added": i["added"],
                         "trigger": note.get("trigger", i["trigger"]), "weight": note.get("weight", 1.0)})
         return sorted(out, key=lambda x: (x["alias"] or x["name"]).lower())

@@ -4,7 +4,16 @@ import { api, failed, toast, loras, form, live, view } from './store.js';
 import { dialog, button, iconButton, slider, choose, textField } from './controls.js';
 import { words, hasTag, toggleTag } from './editor.js';
 
-export const coverOf = (name) => live().find((p) => p.loras.some(([n]) => n === name))?.uid;
+export function loraCover(item, name, size, loading = 'eager') {
+  const fallback = () => {
+    const uid = live().find((p) => p.loras.some(([n]) => n === name))?.uid;
+    return uid ? h('img', { src: `/thumb/${uid}`, alt: '', loading }) : icon('layers', size);
+  };
+  if (!item?.cover) return fallback();
+  return h('img', { src: `/lora-cover/${encodeURIComponent(item.id)}`, alt: '', loading,
+    onerror: (e) => e.currentTarget.replaceWith(fallback()) });
+}
+
 const PICTURES = 'image/png,image/jpeg,image/webp';
 
 // --- LoRAs ---
@@ -33,11 +42,10 @@ export const pickLora = panel(() => {
   const query = signal('');
   api('/api/loras').then((r) => { loras.v = r.loras; }).catch(failed);
   const card = (item) => {
-    const cover = coverOf(item.name);
     const used = () => form.loras.v.some((l) => l.id === item.id);
     return h('div', { class: () => (used() ? 'lora on' : 'lora') },
       h('button.lora-main', { type: 'button', 'aria-pressed': () => (used() ? 'true' : 'false'), onclick: () => useLora(item, !untracked(used)) },
-        h('span.lora-pic', cover ? h('img', { src: `/thumb/${cover}`, alt: '', loading: 'lazy' }) : icon('layers', 30), () => (used() ? h('i.tick', icon('check', 16)) : null)),
+        h('span.lora-pic', loraCover(item, item.name, 30, 'lazy'), () => (used() ? h('i.tick', icon('check', 16)) : null)),
         h('b', item.alias || item.name), h('small', [item.trigger, bytes(item.bytes)].filter(Boolean).join(' ・ '))),
       iconButton('more', t('名前とトリガーワード'), () => editLora(item), { class: 'ib tiny' }));
   };
