@@ -393,6 +393,25 @@ class Http(Folder):
         self.assertEqual((whole[0], whole[2]), (200, png()))
         self.assertEqual((part[0], part[2]), (206, meta.PNG))
 
+    def test_lora_cover(self):
+        folder = self.dir / "loras"
+        folder.mkdir()
+        model = folder / "sample.safetensors"
+        lora(model, COMFY)
+        cover = model.with_suffix(".png")
+        cover.write_bytes(png())
+        key = convert_lora.fingerprint(model, convert_lora.read_header(model)[2])
+        scan = ("GET", "/api/loras", {}, None)
+        get = ("GET", f"/lora-cover/{key}", {}, None)
+        listing, image, unknown = self.talk(scan, get, ("GET", "/lora-cover/../sample.png", {}, None))
+        self.assertIs(json.loads(listing[2])["loras"][0]["cover"], True)
+        self.assertEqual((image[0], image[2], unknown[0]), (200, png(), 404))
+        cover.rename(self.dir / "other.png")
+        cover.symlink_to(self.dir / "other.png")
+        listing, missing = self.talk(scan, get)
+        self.assertIs(json.loads(listing[2])["loras"][0]["cover"], False)
+        self.assertEqual(missing[0], 404)
+
     def test_other_sites_are_kept_out(self):
         post = {"X-Anima": "1"}
         codes = [r[0] for r in self.talk(

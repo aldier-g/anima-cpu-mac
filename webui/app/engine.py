@@ -26,7 +26,7 @@ from .httpd import log
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 try:
     _prctl = ctypes.CDLL(None, use_errno=True).prctl
-except (OSError, AttributeError):
+except (OSError, AttributeError, TypeError):
     _prctl = None
 
 
@@ -44,6 +44,9 @@ CRASHED = "エンジンが途中で終了しました(メモリ不足の可能�
 
 def child_setup(nice: int, idle: bool = False):
     """What a child process does before it starts: die with the server, and give way to other programs."""
+    if os.name == "nt":  # Windows does not support preexec_fn.
+        return None
+
     def setup():
         if _prctl:
             _prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG

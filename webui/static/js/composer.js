@@ -5,7 +5,7 @@ import { server, queue, form, count, endless, formTime, effortTimes, firstPass, 
 import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
 import { promptBox, words, hasTag, toggleTag } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
-import { pickLora, pickReference, pickInit, paintMask, coverOf } from './pickers.js';
+import { pickLora, pickReference, pickInit, paintMask, loraCover } from './pickers.js';
 
 const SAMPLER_NAMES = { euler: 'Euler(標準)', euler_a: 'Euler a', heun: 'Heun(2倍の時間)', dpm2: 'DPM2(2倍の時間)', 'dpm++2s_a': 'DPM++ 2S a(2倍の時間)', 'dpm++2m': 'DPM++ 2M', 'dpm++2mv2': 'DPM++ 2M v2',
   ipndm: 'iPNDM', ipndm_v: 'iPNDM-v', lcm: 'LCM', ddim_trailing: 'DDIM', tcd: 'TCD', res_multistep: 'Res Multistep', res_2s: 'Res 2S(2倍の時間)', er_sde: 'ER SDE', euler_cfg_pp: 'Euler CFG++',
@@ -24,13 +24,13 @@ export function composer() {
   const prompt = promptBox({ value: form.prompt, label: 'プロンプト', placeholder: '描きたいものを英語のタグで。日本語で打つと、英語の候補が出ます' });
   const root = h('aside.composer', { 'aria-label': t('描く内容') },
     h('div.scroll',
-      h('section.ink', prompt,
+      h('section.ink', prompt, selectedTags(),
         h('div.ink-foot',
           h('button.chip', { type: 'button', 'aria-pressed': () => (form.prefix.v ? 'true' : 'false'), title: () => t('先頭に付ける言葉: {x}', { x: form.prefix.v || stored('prefix') || QUALITY }), onclick: () => togglePrefix() }, icon('star', 14), t('品質タグ')),
           h('span.fill'),
           () => (form.prompt.v ? iconButton('x', t('消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
       h('div.tools',
-        button('tag', t('タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
+        button('tag', t('束/タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
         button('clock', t('履歴'), (e) => openHistory(e.currentTarget), { title: t('使ったプロンプトから選ぶ') }),
         button('folder', t('プリセット'), (e) => openPresets(e.currentTarget), { title: t('設定をまとめて保存・呼び出し') })),
@@ -50,9 +50,8 @@ function materials() {
     const weight = signal(item.weight);
     effect(() => { const w = weight.v; untracked(() => { if (form.loras.v[index] && form.loras.v[index].weight !== w) { form.loras.v[index].weight = w; form.loras.touch(); } }); });
     const words_ = (known?.trigger || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const cover = coverOf(item.name);
     return h('div', { class: known ? 'card' : 'card missing' },
-      h('div.card-pic', cover ? h('img', { src: `/thumb/${cover}`, alt: '' }) : icon('layers')),
+      h('div.card-pic', loraCover(known, item.name)),
       h('div.card-main',
         h('div.card-head', h('b', { title: item.name }, known?.alias || item.name), iconButton('x', t('外す'), () => { form.loras.v = form.loras.v.filter((_, i) => i !== index); }, { class: 'ib tiny' })),
         known ? slider(weight, { min: -1, max: 2, step: 0.05, label: t('効きの強さ') }) : h('p.warn', t('この LoRA は見つかりません')),
@@ -194,19 +193,43 @@ export function stopMenu(e) {
 }
 
 // --- choosing tags ---
-let tagTab = 0;
-export const openTags = async (anchor) => { await loadTags(); showTags(anchor); };
+function selectedTags() {
+  const ready = signal(false);
+  loadTags().then(() => { ready.v = true; });
+  const list = computed(() => [...new Set(words(form.prompt.v))]);
+  return h('div.selected-tags', { hidden: () => !list.v.length },
+    h('button.tag-count', { type: 'button', title: t('日本語のタグ一覧から選ぶ'), onclick: (e) => {
+      const tag = list.peek().findLast((word) => tags.byTag.has(word));
+      openTags(e.currentTarget, tags.byTag.get(tag)?.group);
+    } }, icon('tag', 14), () => t('{n}件', { n: list.v.length })),
+    h('div', () => list.v.map((tag) => {
+      const label = (ready.v && lang === 'ja' && tags.byTag.get(tag)?.ja[0]) || tag;
+      return h('button.chip', { type: 'button', title: tag, 'aria-label': label + ' ' + t('外す'), onclick: () => toggleTag(form.prompt, tag) }, label, icon('x', 14));
+    })));
+}
+
+let tagTab = '人物';
+export const openTags = async (anchor, group) => { await loadTags(); showTags(anchor, group || tagTab); };
 const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer') : anchor);  // leaves the prompt in sight
-const showTags = panel((anchor) => {
-  const tab = signal(tagTab);
+const showTags = panel((anchor, group) => {
+  const tab = signal(Math.max(0, tags.groups.findIndex((g) => g.name === group)));
   const query = signal('');
-  effect(() => { tagTab = tab.v; });
-  const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (hasTag(words(form.prompt.v), item.tag) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
+  effect(() => { tagTab = tags.groups[tab.v].name; });
+  const selected = computed(() => words(form.prompt.v));
+  const category = (group, i) => {
+    const count = computed(() => group.list.filter((item) => hasTag(selected.v, item.tag)).length);
+    return h('button', { type: 'button', 'aria-current': () => (!query.v && tab.v === i ? 'true' : 'false'),
+      onclick: () => { search.value = query.v = ''; tab.v = i; } },
+    t(group.name), () => count.v ? h('span.tag-badge', count.v) : null);
+  };
+  const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (hasTag(selected.v, item.tag) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
   const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), oninput: (e) => { query.v = e.target.value; } });
-  popover(beside(anchor), h('div.tagbox', h('div.tagbox-top', icon('search', 16), search),
-    h('div.tagbox-in', h('nav', () => tags.groups.map((g, i) => h('button', { type: 'button', 'aria-current': () => (!query.v && tab.v === i ? 'true' : 'false'), onclick: () => { search.value = query.v = ''; tab.v = i; } }, t(g.name)))),
+  const pop = popover(beside(anchor), h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
+    iconButton('x', t('閉じる'), () => pop.close(), { class: 'ib tag-close' })),
+    h('div.tagbox-in', h('nav', tags.groups.map(category)),
       h('div.taglist', () => { const list = query.v.trim() ? suggest(query.v, 60) : tags.groups[tab.v].list; return list.length ? list.map(chip) : h('p.none', t('見つかりません')); }))), { side: 'right', cls: 'tagpop' });
-  search.focus();
+  pop.el.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (innerWidth > 860) search.focus();
 });
 
 const openHistory = panel((anchor) => {

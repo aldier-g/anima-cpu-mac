@@ -132,7 +132,7 @@ async function main() {
   let left = null;
   const panes = { draw: null, browse: null };
   const make = { draw: panel(() => h('div.drawing', left = composer(), stage(), strip())), browse: panel(browse) }; // they live on when the view changes
-  const main_ = h('div.view');
+  const main_ = h('div.view.loading-images');
   app.replaceChildren(header(), main_, h('nav.tabs.bottom', tab('draw', t('描く'), '1'), tab('browse', t('見る'), '2')), dropping());
   document.body.append(messages());
   if (server.v.missing.length) app.prepend(h('div.banner', t('足りないファイルがあります。ターミナルで install.sh を実行してから、読み直してください:'), ' ', h('code', server.v.missing.join(', '))));
@@ -151,6 +151,7 @@ async function main() {
   });
   connect();
   await sync();
+  main_.classList.remove('loading-images');
   if (!queue.peek().current && !focus.peek() && live()[0]) focus.v = live()[0].uid;
   (window.requestIdleCallback || setTimeout)(() => loadTags());  // Safari has no idle callback
 }

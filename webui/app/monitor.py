@@ -87,7 +87,7 @@ class Monitor:
         try:
             disk = os.statvfs(self.folder)
             out["disk"] = [disk.f_bavail * disk.f_frsize >> 10, disk.f_blocks * disk.f_frsize >> 10]
-        except OSError:
+        except (OSError, AttributeError):
             pass
         self.cost = (time.perf_counter() - t0) * 1000
         out["cost"] = round(self.cost, 3)

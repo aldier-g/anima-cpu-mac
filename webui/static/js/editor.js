@@ -1,6 +1,6 @@
 // The prompt field: suggestions while typing (Japanese or English), Ctrl+Up/Down for emphasis.
 import { h, effect, t, clamp, lang } from './core.js';
-import { loadTags, suggest, japanese } from './tags.js';
+import { loadTags, suggest, japanese, tags } from './tags.js';
 
 const BREAKS = /[,\n{}|()<>]/;
 
@@ -45,7 +45,17 @@ export function promptBox({ value, placeholder, label, small = false }) {
     if (!k || !item) return close();
     const rest = area.value.slice(k.end);
     const cut = rest.match(/^[^,\n{}|()<>]*/)[0].length;
-    put(k.start, k.end + (rest.slice(0, cut).trim() ? 0 : cut), item.tag + (/^\s*[,|})]/.test(rest) ? '' : ', '));
+    const end = k.end + (rest.slice(0, cut).trim() ? 0 : cut);
+    let tag = item.tag;
+    if (tag.includes(',')) {
+      const existing = words(area.value.slice(0, k.start) + ',' + area.value.slice(end));
+      tag = words(tag).filter((part) => !existing.includes(part)).join(', ');
+    }
+    const insert = tag && tag + (/^\s*[,|})]/.test(rest) ? '' : ', ');
+    const next = area.value.slice(0, k.start) + insert + area.value.slice(end);
+    const replaced = replaceSignature(next, tag);
+    if (replaced === next) put(k.start, end, insert);
+    else put(0, area.value.length, replaced);
     return close();
   }
   async function offer() {
@@ -129,15 +139,60 @@ function caret(area, index) {
 }
 
 // --- tags in a prompt ---
-export const words = (text) => text.split(/[,\n]/).map((w) => w.trim().replace(/^\(+|(:[\d.]+)?\)+$/g, '').toLowerCase()).filter(Boolean);
-export const hasTag = (list, tag) => tag.split(', ').every((part) => list.includes(part));
+function word(raw) {
+  let tag = raw.trim().toLowerCase();
+  // Strip emphasis, preserving dictionary suffixes such as "watercolor (medium)".
+  while (tag.startsWith('(') && tag.endsWith(')')) tag = tag.slice(1, -1).replace(/:[\d.]+$/, '').trim();
+  return tag;
+}
+export const words = (text) => text.split(/[,\n]/).map(word).filter(Boolean);
+export const hasTag = (list, tag) => words(tag).every((part) => list.includes(part));
 export function toggleTag(value, tag) {
   const text = value.peek();
-  const parts = tag.split(', ');
-  if (hasTag(words(text), tag)) {
-    value.v = text.split(',').filter((w) => !parts.includes(words(w)[0])).join(',').replace(/^[\s,]+/, '');
-  } else {
-    const base = text.replace(/[\s,]+$/, '');
-    value.v = base ? `${base}, ${tag}` : tag;
+  const list = words(text);
+  const parts = new Set(words(tag));
+  if (!parts.size) return;
+  const missing = [...parts].filter((part) => !list.includes(part));
+  if (missing.length) {
+    const base = (parts.size === 1 ? replaceSignature(text, missing[0]) : text).replace(/[\s,]+$/, '');
+    value.v = [base, ...missing].filter(Boolean).join(', ');
+    return;
   }
+  // Keep shared words while another complete set is still selected.
+  if (parts.size > 1) {
+    for (const item of tags.list) {
+      if (item.tag !== tag && item.group.endsWith('束') && hasTag(list, item.tag)) {
+        for (const part of words(item.tag)) parts.delete(part);
+      }
+    }
+  }
+  value.v = withoutTags(text, parts);
+}
+
+// Only replace a signature belonging to a complete character set.
+const SIGNATURE = new Set(['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair']);
+const HAIRSTYLE = new Set([
+  ...SIGNATURE, 'long hair', 'very long hair', 'short hair', 'straight hair', 'curly hair', 'drill hair', 'messy hair',
+  'bob cut', 'wolf cut', 'ponytail', 'side ponytail', 'twintails', 'low twintails', 'braid', 'twin braids', 'single braid',
+  'french braid', 'hair bun', 'double bun', 'half updo', 'updo', 'undercut', 'afro', 'mohawk',
+]);
+function replaceSignature(text, tag) {
+  if (!HAIRSTYLE.has(tag)) return text;
+  const list = words(text);
+  const remove = new Set();
+  for (const item of tags.groups.find((g) => g.name === 'キャラ束')?.list || []) {
+    if (!hasTag(list, item.tag)) continue;
+    for (const part of words(item.tag)) {
+      if (part !== tag && SIGNATURE.has(part)) remove.add(part);
+    }
+  }
+  return remove.size ? withoutTags(text, remove) : text;
+}
+
+function withoutTags(text, parts) {
+  return text.split('\n').flatMap((line) => {
+    const kept = line.split(',').filter((w) => !parts.has(word(w))).join(',');
+    if (kept === line) return [line];
+    return /[^,\s]/.test(kept) ? [kept.trimStart()] : [];
+  }).join('\n');
 }
