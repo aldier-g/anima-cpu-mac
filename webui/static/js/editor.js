@@ -135,13 +135,46 @@ function caret(area, index) {
 }
 
 // --- tags in a prompt ---
+// The prompt as it is written, cut at its commas: a list of pieces for each line. What a pair of brackets
+// holds together, "(a, b:1.2)", is one piece; a bracket without its partner, or in a face like ":(", is only a character.
+const PARTNER = { ')': '(', ']': '[', '}': '{' };
+function pieces(text) {
+  const open = [];
+  const ends = new Map();                  // where a bracket opens: where it closes
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '\\') i++;
+    else if (text[i - 1] === ':') continue;
+    else if ('([{'.includes(c)) open.push(i);
+    else if (PARTNER[c]) {
+      const k = open.findLastIndex((at) => text[at] === PARTNER[c]);
+      if (k >= 0) { ends.set(open[k], i); open.length = k; }
+    }
+  }
+  const lines = [[]];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (ends.has(i)) i = ends.get(i);
+    else if (text[i] === '\\') i++;
+    else if (text[i] === ',' || text[i] === '\n') {
+      lines.at(-1).push(text.slice(start, i));
+      if (text[i] === '\n') lines.push([]);
+      start = i + 1;
+    }
+  }
+  lines.at(-1).push(text.slice(start));
+  return lines;
+}
+const joined = (lines) => lines.map((line) => line.join(',')).join('\n');
+
 function word(raw) {
-  let tag = raw.trim().toLowerCase();
+  const whole = raw.trim().toLowerCase();
+  let tag = whole;
   // Strip emphasis, preserving dictionary suffixes such as "watercolor (medium)".
   while (tag.startsWith('(') && tag.endsWith(')')) tag = tag.slice(1, -1).replace(/:[\d.]+$/, '').trim();
-  return tag;
+  return /[,\n]/.test(tag) ? whole : tag;  // several words under one emphasis keep their brackets
 }
-export const words = (text) => text.split(/[,\n]/).map(word).filter(Boolean);
+export const words = (text) => pieces(text).flat().map(word).filter(Boolean);
 export const hasTag = (list, tag) => words(tag).every((part) => list.includes(part));
 export function toggleTag(value, tag) {
   const text = value.peek();
@@ -155,7 +188,7 @@ export function toggleTag(value, tag) {
     const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
     let base = text.replace(/[\s,]+$/, '');
     if (parts.size === 1 && HAIR.test([...parts][0])) {
-      base = base.split(',').filter((w) => !SIGNATURE.includes(word(w)) || parts.has(word(w))).join(',').replace(/[\s,]+$/, '');
+      base = without(base, new Set(SIGNATURE.filter((w) => !parts.has(w)))).replace(/[\s,]+$/, '');
     }
     value.v = [base, ...missing].filter(Boolean).join(', ');
     return;
@@ -172,9 +205,22 @@ export function toggleTag(value, tag) {
 }
 // The text without some words; everything else stays as it was written.
 export function without(text, parts) {
-  return text.split('\n').flatMap((line) => {
-    const kept = line.split(',').filter((w) => !parts.has(word(w))).join(',');
-    if (kept === line) return [line];
+  return pieces(text).flatMap((line) => {
+    const rest = line.filter((w) => !parts.has(word(w)));
+    const kept = rest.join(',');
+    if (rest.length === line.length) return [kept];
     return /[^,\s]/.test(kept) ? [kept.trimStart()] : [];
   }).join('\n');
+}
+// A word as it stands in the text, emphasis and capitals included; and the way back: behind another word, or in front.
+export const written = (text, tag) => pieces(text).flat().filter((w) => word(w) === tag).map((w) => w.trim()).join(', ');
+export function putBack(text, raw, after) {
+  const lines = pieces(text);
+  for (const line of lines) {
+    const i = after ? line.findLastIndex((w) => word(w) === after) : -1;
+    if (i >= 0) { line.splice(i + 1, 0, ` ${raw}`); return joined(lines); }
+  }
+  if (lines[0].every((w) => !w.trim())) lines[0] = [raw];
+  else lines[0].splice(0, 1, raw, ` ${lines[0][0].trimStart()}`);
+  return joined(lines);
 }

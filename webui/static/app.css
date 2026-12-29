@@ -160,8 +160,8 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .tag-count { flex: none; display: flex; align-items: center; gap: 4px; min-height: 44px; color: var(--ac); font-weight: 600; }
 .selected-tags > div { flex: 1; min-width: 0; display: flex; gap: 5px; overflow-x: auto; }
 .selected-tags .chip { flex: none; }
-.tag-clear { flex: none; min-height: 44px; padding: 0 4px; color: var(--ac-tx); font-weight: 600; white-space: nowrap; }
-.tag-clear:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
+.text-act { flex: none; min-height: 44px; padding: 0 6px; color: var(--ac-tx); font-weight: 600; white-space: nowrap; }
+.text-act:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 3px; }
 .tools { display: grid; grid-template-columns: repeat(4, minmax(max-content, 1fr)); gap: 2px; margin-top: -8px; }
 .tools .btn { flex-direction: column; justify-content: center; gap: 2px; height: 48px; padding: 0; background: none; box-shadow: none; color: var(--tx-2); font-size: 12.5px; }
 .tools .btn:hover { background: var(--raised); color: var(--tx); }
@@ -415,6 +415,16 @@ dialog { color: inherit; }
 .tagchip b { display: block; font-weight: 550; } .tagchip span { font-size: 11px; color: var(--tx-3); }
 .tagchip:hover { background: var(--raised-2); }
 .tagchip[aria-pressed="true"] { background: var(--ac); color: var(--ac-ink); box-shadow: none; } .tagchip[aria-pressed="true"] span { color: inherit; opacity: .75; }
+/* what is chosen, by category; a chip that was taken out stays where it was, faint */
+.chosen { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.chosen-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.chosen-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pick { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; max-width: 100%; padding: 4px 9px 4px 11px; border-radius: 8px; line-height: 1.35; background: var(--raised-2); box-shadow: inset 0 0 0 1px var(--line-2); }
+.pick span { min-width: 0; overflow-wrap: anywhere; } .pick .i { color: var(--tx-3); }
+.pick:hover .i { color: var(--tx); }
+.pick[aria-pressed="false"] { background: none; opacity: .5; }
+.pick[aria-pressed="false"]:hover, .pick[aria-pressed="false"]:focus-visible { opacity: .85; }
+@media (min-width: 861px) and (pointer: fine) { .pick { min-height: 32px; } .chosen-head .text-act { min-height: 28px; } }
 .histbox, .presetbox { width: min(440px, 94vw); }
 .histlist { max-height: min(560px, 66dvh); overflow-y: auto; padding: 0 6px 6px; }
 .histlist button { display: grid; grid-template-columns: 44px 1fr; gap: 11px; align-items: center; width: 100%; padding: 6px; border-radius: 9px; }
@@ -501,13 +511,11 @@ input, textarea, select { font-size: 16px !important; }
   .strip .waiting { align-items: center; padding: 6px 12px; } .mini { width: 64px; }
   .view:not(.loading-images) .strip:not(:has(.mini, .waiting)) { display: none; }
   .ink .prompt { min-height: 180px; }
-  /* The count and "clear" stay on a line of their own; the tags scroll below it. The cut-off fourth row shows that there is more. */
-  .selected-tags { display: grid; grid-template: "count clear" auto "chips chips" auto / minmax(0, 1fr) auto; gap: 2px 8px; }
-  .selected-tags .tag-count { grid-area: count; justify-self: start; min-height: 28px; } .tag-clear { grid-area: clear; min-height: 28px; }
-  .selected-tags > div { grid-area: chips; flex-wrap: wrap; align-content: flex-start; max-height: 106px; overflow: hidden auto; }
-  .selected-tags .chip { min-height: 26px; padding: 0 7px; font-size: 12.5px; }
+  /* Only the count: it opens the tags at what is chosen. */
+  .selected-tags > div { display: none; }
+  .tag-count:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
-@media (min-width: 861px) and (pointer: coarse) { .selected-tags .tag-count, .tag-clear { min-height: 44px; } .selected-tags .chip { min-height: 36px; } .selected-tags > div { max-height: 142px; } }
+@media (min-width: 861px) and (pointer: fine) { .selected-tags .tag-count { min-height: 28px; } }
 @media (min-width: 1181px) {
   .drawing:has(> .tagdock:not([hidden])) { grid-template: "form tags stage" minmax(0, 1fr) "form tags strip" auto / 376px var(--dock) minmax(0, 1fr); }
   .tagdock { grid-area: tags; display: block; min-width: 0; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
@@ -538,6 +546,10 @@ input, textarea, select { font-size: 16px !important; }
   body { --go-bottom: calc(49px + env(safe-area-inset-bottom)); --go-height: 81px; --tag-height: 0px; }
   body:has(.selected-tags:not([hidden])) { --tag-height: 56px; }
   .selected-tags { position: fixed; inset: auto 0 calc(var(--go-bottom) + var(--go-height)); z-index: 5; height: var(--tag-height); padding: 0 12px; background: var(--panel); border-top: 1px solid var(--line); }
+  /* messages stay clear of the bars: the tabs, the button, the chosen tags; in the library the tabs and what is selected */
+  .toasts { bottom: calc(var(--go-bottom) + var(--go-height) + var(--tag-height) + 10px); }
+  body[data-view="browse"] .toasts { bottom: calc(var(--go-bottom) + 12px); }
+  body[data-view="browse"]:has(.selbar.open) .toasts { bottom: calc(var(--go-bottom) + 78px); }
   .selected-tags > div { scrollbar-width: none; }
   .selected-tags .chip { max-width: none; }
   .composer { order: 2; flex: none; border: 0; } .composer > .scroll { overflow: visible; padding-bottom: calc(var(--go-height) + var(--tag-height) + 15px); } .go { position: fixed; left: 0; right: 0; bottom: var(--go-bottom); background: var(--panel); padding-bottom: 12px; z-index: 5; }

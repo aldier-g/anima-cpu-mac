@@ -1,9 +1,9 @@
 // The left side: what to draw. The few things everybody needs are in sight, everything else under "詳細設定".
 import { h, effect, computed, signal, icon, t, duration, stored, key, untracked, panel, lang } from './core.js';
 import { server, queue, form, count, endless, formTime, effortTimes, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
-  loras, presets, pictures, changedAt, api, failed, toast, values, fill, live, replaced } from './store.js';
+  loras, presets, pictures, changedAt, api, failed, toast, dismiss, values, fill, live, replaced, view } from './store.js';
 import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
-import { promptBox, words, hasTag, toggleTag, without } from './editor.js';
+import { promptBox, words, hasTag, toggleTag, without, written, putBack } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
 import { pickLora, pickReference, pickInit, paintMask, loraCover } from './pickers.js';
 
@@ -27,8 +27,7 @@ export function composer() {
       h('section.ink', prompt, selectedTags(),
         h('div.ink-foot',
           h('button.chip', { type: 'button', 'aria-pressed': () => (form.prefix.v ? 'true' : 'false'), title: () => t('先頭に付ける言葉: {x}', { x: form.prefix.v || stored('prefix') || QUALITY }), onclick: () => togglePrefix() }, icon('star', 14), t('品質タグ')),
-          h('span.fill'),
-          () => (form.prompt.v ? iconButton('x', t('プロンプトをすべて消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
+          h('span.fill'), wipe(prompt))),
       h('div.tools',
         button('tag', t('タグ'), (e) => (docked.peek() ? dock(false) : openTags(e.currentTarget)), { title: t('日本語のタグ一覧から選ぶ'), class: 'btn tag-open', 'aria-expanded': () => (band.v ? String(docked.v) : null) }),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
@@ -37,6 +36,22 @@ export function composer() {
       materials(), shape(), effort(), more()),
     foot(prompt));
   return Object.assign(root, { prompt });
+}
+
+// Empties the prompt; until the next edit the same button brings it back, and only it: other settings stay as they are now.
+const wiped = signal(null);                // the prompt that was cleared
+function wipe(prompt) {
+  let note = 0;
+  const back = () => { const text = wiped.peek(); if (text !== null) form.prompt.v = text; };
+  const clear = () => {
+    wiped.v = form.prompt.peek();
+    form.prompt.v = '';
+    note = toast(t('プロンプトを消しました'), { label: t('元に戻す'), action: back, ms: 7000 });
+    if (innerWidth > 860) prompt.focus();  // on a phone the keyboard would cover the way back
+  };
+  effect(() => { if (form.prompt.v && wiped.peek() !== null) { wiped.v = null; dismiss(note); } });
+  return h('button.text-act', { type: 'button', hidden: () => !form.prompt.v && wiped.v === null, onclick: () => (wiped.peek() === null ? clear() : back()) },
+    () => (wiped.v === null ? t('全消去') : t('元に戻す')));
 }
 
 function togglePrefix() {
@@ -193,30 +208,62 @@ export function stopMenu(e) {
 }
 
 // --- choosing tags ---
+const CHOSEN = '選択中';                    // the first category of the tags: what the prompt holds now
+const IN_SETS = 'セットの語';                // words the dictionary has only inside its sets
+const OWN = '自由入力';                     // everything else
+const chosen = (text) => [...new Set(words(text))];
+const nameOf = (tag) => (lang === 'ja' && tags.byTag.get(tag)?.ja[0]) || tag;
+
+// One line in the form; on a phone also the chips, in a bar that scrolls sideways.
 function selectedTags() {
   const ready = signal(false);
-  let known = new Set();                   // every word of the dictionary, those inside sets included
-  loadTags().then(() => { known = new Set(tags.list.flatMap((item) => words(item.tag))); ready.v = true; });
-  const list = computed(() => [...new Set(words(form.prompt.v))]);
-  // Takes out the dictionary's tags only: what the user wrote in their own words stays.
-  const clear = () => {
-    const was = values();
-    form.prompt.v = without(was.prompt, known);
-    replaced(was, form.prompt.peek().trim() ? t('選択中のタグを外しました。自由入力は残しています') : t('選択中のタグを外しました'));
-  };
-  const chips = h('div', () => list.v.map((tag) => {
-    const label = (ready.v && lang === 'ja' && tags.byTag.get(tag)?.ja[0]) || tag;
-    return h('button.chip', { type: 'button', title: tag, 'aria-label': label + ' ' + t('外す'), onclick: () => toggleTag(form.prompt, tag) }, label, icon('x', 14));
-  }));
-  let length = 0;
-  effect(() => { const n = list.v.length; if (n > length) chips.scrollTop = chips.scrollHeight; length = n; });  // a new tag comes last: keep it in sight
+  loadTags().then(() => { ready.v = true; });
+  const list = computed(() => chosen(form.prompt.v));
   return h('div.selected-tags', { hidden: () => !list.v.length },
-    h('button.tag-count', { type: 'button', title: t('日本語のタグ一覧から選ぶ'), onclick: (e) => {
-      const tag = list.peek().findLast((word) => tags.byTag.has(word));
-      openTags(e.currentTarget, tags.byTag.get(tag)?.group);
-    } }, icon('tag', 14), () => t('{n}件', { n: list.v.length })),
-    chips,
-    h('button.tag-clear', { type: 'button', title: t('選択中のタグをすべて外す(自由入力は残ります)'), disabled: () => !ready.v || !list.v.some((tag) => known.has(tag)), onclick: clear }, t('クリア')));
+    h('button.tag-count', { type: 'button', title: t('選択中のタグを一覧で見る'), onclick: (e) => openTags(e.currentTarget, CHOSEN) },
+      icon('tag', 14), () => t('選択中 {n}件', { n: list.v.length }), icon('right', 14)),
+    h('div', () => {
+      ready.v;                             // the names come with the dictionary
+      return list.v.map((tag) => h('button.chip', { type: 'button', title: tag, 'aria-label': `${nameOf(tag)} ${t('外す')}`, onclick: () => { form.prompt.v = without(form.prompt.peek(), new Set([tag])); } }, nameOf(tag), icon('x', 14)));
+    }));
+}
+
+// Everything chosen, by category. A chip taken out here stays in its place, faint, until this list is left: pressed again, it returns.
+function chosenList() {
+  const inSets = new Set(tags.list.map((item) => words(item.tag)).filter((parts) => parts.length > 1).flat());
+  const groupOf = (tag) => tags.byTag.get(tag)?.group || (inSets.has(tag) ? IN_SETS : OWN);
+  const present = computed(() => new Set(words(form.prompt.v)));
+  const out = new Map();                   // taken out here: how it was written
+  let order = [];                          // of the prompt, with what was taken out still in its place
+  const layout = computed(() => {          // as text: the chips are made anew only when it changes, not when one goes faint
+    const now = chosen(form.prompt.v);
+    if (wiped.peek() !== null) out.clear();
+    now.forEach((tag, i) => {
+      out.delete(tag);
+      if (!order.includes(tag)) order.splice(i && order.indexOf(now[i - 1]) + 1, 0, tag);
+    });
+    order = order.filter((tag) => out.has(tag) || now.includes(tag));
+    return JSON.stringify([...tags.groups.map((g) => g.name), IN_SETS, OWN].map((name) => [name, order.filter((tag) => groupOf(tag) === name)]).filter(([, list]) => list.length));
+  });
+  const remove = (list) => {
+    const text = form.prompt.peek();
+    const here = chosen(text).filter((tag) => list.includes(tag));
+    for (const tag of here) out.set(tag, written(text, tag));
+    form.prompt.v = without(text, new Set(here));
+  };
+  const restore = (tag) => {
+    const text = form.prompt.peek();
+    const here = new Set(words(text));
+    form.prompt.v = putBack(text, out.get(tag) || tag, order.slice(0, order.indexOf(tag)).findLast((x) => here.has(x)));
+  };
+  const chip = (tag) => h('button.pick', { type: 'button', title: tag, 'aria-pressed': () => (present.v.has(tag) ? 'true' : 'false'), onclick: () => (words(form.prompt.peek()).includes(tag) ? remove([tag]) : restore(tag)) },
+    h('span', nameOf(tag)), () => icon(present.v.has(tag) ? 'x' : 'undo', 14));
+  return h('div.chosen', () => {
+    const sections = JSON.parse(layout.v);
+    return sections.length ? sections.map(([name, list]) => h('section',
+      h('div.chosen-head', h('h4', t(name)), h('button.text-act', { type: 'button', 'aria-label': `${t(name)} ${t('外す')}`, disabled: () => !list.some((tag) => present.v.has(tag)), onclick: () => remove(list) }, t('外す'))),
+      h('div.chosen-chips', list.map(chip)))) : h('p.none', t('まだ何も選んでいません'));
+  });
 }
 
 const tagGroup = signal('人物');
@@ -237,32 +284,45 @@ export const openTags = async (anchor, group) => {
   tagQuery.v = '';
   if (!band.peek()) { showTags(anchor); return; }
   dock(true);
-  setTimeout(() => { const box = document.querySelector('.tagdock'); showGroup(box); box?.querySelector('input')?.focus(); });
+  setTimeout(() => { const box = document.querySelector('.tagdock'); showGroup(box); firstFocus(box)?.focus(); });
 };
+// asked for what is chosen: its category, not the search
+const firstFocus = (box) => box?.querySelector(tagGroup.peek() === CHOSEN ? 'nav [aria-current="true"]' : 'input');
 const showGroup = (box) => box?.querySelector('nav [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer') : anchor);  // leaves the prompt in sight
 
 function tagBox(close, closeClass) {
-  const tab = computed(() => Math.max(0, tags.groups.findIndex((g) => g.name === tagGroup.v)));
+  const tab = computed(() => (tagGroup.v === CHOSEN ? -1 : Math.max(0, tags.groups.findIndex((g) => g.name === tagGroup.v))));  // -1: what is chosen
   const selected = computed(() => words(form.prompt.v));
-  const category = (group, i) => {
-    const count = computed(() => group.list.filter((item) => hasTag(selected.v, item.tag)).length);
+  const entry = (name, i, number) => {
+    const count = computed(number);
     return h('button', { type: 'button', 'aria-current': () => (!tagQuery.v && tab.v === i ? 'true' : 'false'),
-      onclick: () => { tagQuery.v = ''; tagGroup.v = group.name; } },
-    t(group.name), () => count.v ? h('span.tag-badge', count.v) : null);
+      onclick: () => { tagQuery.v = ''; tagGroup.v = name; } },
+    t(name), () => count.v ? h('span.tag-badge', count.v) : null);
   };
+  const category = (group, i) => entry(group.name, i, () => group.list.filter((item) => hasTag(selected.v, item.tag)).length);
+  let results = null;
   const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (hasTag(selected.v, item.tag) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
   const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; } });
   return h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
     iconButton('x', t('閉じる'), close, { class: `ib ${closeClass}` })),
-    h('div.tagbox-in', h('nav', tags.groups.map(category)),
-      h('div.taglist', () => { const list = tagQuery.v.trim() ? suggest(tagQuery.v, 60) : tags.groups[tab.v].list; return list.length ? list.map(chip) : h('p.none', t('見つかりません')); })));
+    h('div.tagbox-in', h('nav', entry(CHOSEN, -1, () => new Set(selected.v).size), tags.groups.map(category)),
+      h('div.taglist', { ref: (el) => { results = el; } }, () => {
+        const query = tagQuery.v.trim();
+        if (!query && tab.v < 0) {
+          view.v;                          // to the pictures and back: a fresh list, too
+          results.scrollTop = 0;
+          return untracked(chosenList);
+        }
+        const list = query ? suggest(query, 60) : tags.groups[tab.v].list;
+        return list.length ? list.map(chip) : h('p.none', t('見つかりません'));
+      })));
 }
 
 const showTags = panel((anchor) => {
   const pop = popover(beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
   showGroup(pop.el);
-  if (innerWidth > 860) pop.el.querySelector('input').focus();
+  if (innerWidth > 860) firstFocus(pop.el)?.focus();
 });
 
 export function tagDock() {
