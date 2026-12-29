@@ -67,6 +67,26 @@ Claude and Gemini independently reviewed the halo and workspace model;
 both favored a 128 MiB im2col target. Gemini's review timed out after
 providing its main technical conclusions.
 
+## Larger input (832×1216 → 3328×4864)
+
+The fixed synthetic cat image from the upstream-settings benchmark was
+upscaled at three outer tile sizes. Each cell is one sequential run,
+not a thermally controlled or randomized speed ranking.
+
+| Tile | Number of tiles | Ordinary wall | Banded (128 MiB) wall | Ordinary → banded Metal workspace |
+|---|---:|---:|---:|---:|
+| 128 | 96 | 46.61 s | 50.76 s | 416.00 → 176.62 MiB |
+| 192 | 48 | 54.79 s | 60.06 s | 936.00 → 237.75 MiB |
+| 256 | 24 | 49.27 s | 48.51 s | 1664.00 → 404.12 MiB |
+
+All three same-tile PNG pairs were byte-identical. Workspace dropped by
+57.5%, 74.6%, and 75.7% respectively. Larger tiles reduced the number of
+launches, but geometry and overlap changed total processed pixel area;
+the 192 tile was not fastest for this input. The 256 banded path was
+fastest among the banded settings in this single comparison, while
+128 banded required the least workspace. For a new resolution, measure
+or choose a conservative tile size rather than assuming 192 is optimal.
+
 ## Reproduce
 
 Supply a trusted local copy of the 6-block RealESRGAN anime model and
