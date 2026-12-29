@@ -2,13 +2,14 @@
 # Builds the fast engine for CPUs with AVX-512 VNNI (AMD Zen 4 / Zen 5, Intel Ice Lake, Cascade Lake and later server
 # CPUs; it is at its best with BF16 as well: Zen 4 / Zen 5, Sapphire Rapids) and puts it in ~/anima/bin-fast. The released
 # engine in ~/anima/bin-lowmem stays as it is; both draw the same pictures, to the last pixel, only this one in about half
-# the time (Ryzen AI Max+ 395). The WebUI takes it by itself when it is there.
+# the time (Ryzen AI Max+ 395), or 70 % of it without BF16. The WebUI takes it by itself when it is there.
 #
 # usage: bash tools/build_fast.sh        (ANIMA_HOME: where anima-cpu is installed, default ~/anima)
 #        bash tools/build_fast.sh -f     builds again even if the installed one is up to date
 #
-# Needs git, cmake, a C++ compiler (g++) and about 1 GB of disk in ~/.cache/anima-cpu while building. Fetches the source
-# of stable-diffusion.cpp, ggml and libwebp from GitHub at fixed commits. Takes 2 to 15 minutes, once.
+# Needs git, cmake, a C++ compiler (g++), and while building 3.5 GB of free memory and about 1 GB of disk in
+# ~/.cache/anima-cpu. Fetches the source of stable-diffusion.cpp, ggml and libwebp from GitHub at fixed commits. Takes 2 to
+# 15 minutes, once.
 set -euo pipefail
 
 DEST="${ANIMA_HOME:-$HOME/anima}"
@@ -47,6 +48,12 @@ if [ "$FORCE" = 0 ] && [ "$(cat "$DEST/bin-fast/.stamp" 2>/dev/null || true)" = 
   say "the fast engine is up to date: $DEST/bin-fast"
   exit 0
 fi
+# One file of stable-diffusion.cpp takes 3.2 GB of memory to compile, many take 1.5: as many at once as there is room for
+free() { awk -v want="$1" '$1 ~ want {s += $2} END {print int(s / 1024)}' /proc/meminfo; }
+[ "$(free '^(MemAvailable|SwapFree):')" -ge 3500 ] || fail "building needs 3.5 GB of free memory; there are $(free '^(MemAvailable|SwapFree):') MB. The released engine goes on working"
+JOBS=$(( ($(free '^MemAvailable:') - 2000) / 1500 ))
+[ "$JOBS" -ge 1 ] || JOBS=1
+[ "$JOBS" -le "$(nproc)" ] || JOBS="$(nproc)"
 mkdir -p "$DEST" "$WORK"
 
 # --- source, at fixed commits, with the patches of this repository
@@ -75,7 +82,7 @@ cmake -S "$WORK/src" -B "$WORK/build" "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release -DS
   -DGGML_AVX512=ON -DGGML_AVX512_VBMI=$VBMI -DGGML_AVX512_VNNI=ON -DGGML_AVX512_BF16=$BF16 \
   -DSD_OPENSSL=OFF -DSD_WEBM=OFF -DSD_SERVER_BUILD_FRONTEND=OFF \
   -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH='$ORIGIN' > "$WORK/cmake.log" 2>&1 || { tail -n 20 "$WORK/cmake.log" >&2; fail "cmake failed (see $WORK/cmake.log)"; }
-nice -n 10 cmake --build "$WORK/build" --target sd-cli sd-server -j "$(nproc)" > "$WORK/build.log" 2>&1 \
+nice -n 10 cmake --build "$WORK/build" --target sd-cli sd-server -j "$JOBS" > "$WORK/build.log" 2>&1 \
   || { grep -m 10 -E 'error|Error' "$WORK/build.log" >&2; fail "the build failed (see $WORK/build.log)"; }
 
 # --- put it next to the released one
@@ -128,7 +135,7 @@ if [ -x "$DEST/bin-lowmem/sd-cli" ] && [ -f "$DEST/anima-q4.gguf" ] && command -
     if [ "$(pixels "$tmp/new.png")" = "$(pixels "$tmp/old.png")" ]; then
       say "checked: the same picture as the released engine, pixel for pixel"
     else
-      say "note: the picture differs slightly from the released engine's. Another compiler than GCC 13 may round in another order; the quality is the same"
+      say "note: the picture differs slightly from the released engine's: this compiler rounds in another order (GCC 11 to 15 do not). The quality is the same"
     fi
   fi
 fi

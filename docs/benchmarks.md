@@ -370,6 +370,20 @@ One run each, as logged by sd-cli: SnapRef with a new reference 8.65 → 4.58 s;
 
 As on a small VM, with 2 cores, `-t 2` and a limit of 1200 MB without swap (1 step, 512×512, one run each): 6.65 → 3.48 s; SnapRef, new reference 13.94 → 9.14 s, the next image 7.97 → 4.51 s.
 
+How much is gained depends on the CPU. In the virtual machines below, through the WebUI, the time falls to 70 to 77 % without BF16 (as Cascade Lake or Ice Lake) and to about 55 % with it (as Cooper Lake).
+
+Threads of the fast engine wait for each other by looking again and again, but give up the processor when that takes longer than microseconds. Without this it was slower than the released engine wherever its threads do not all have a core to themselves. Seconds for two steps of 512×512 (256×256 in the last line), median of 2 to 4:
+
+| | Released | Fast |
+|---|---:|---:|
+| 16 threads, all cores free | 2.51 | 1.47 |
+| 16 threads on 8 cores | 3.02 | 1.84 |
+| 16 threads on 2 cores | 8.28 | 5.41 (12.9 without giving up the processor) |
+| limited to 4 processors' worth of time (`CPUQuota=400%`) | 9.12 | 5.39 |
+| 16 other programs busy, drawing with `nice 5` | 5.60 | 3.76 |
+| VM with 16 processors, 16 programs busy on its host | 4.89 | 2.71 |
+| VM with 2 processors that share one core, `-t 2` | 6.26 | 3.53 |
+
 Power profile of Ubuntu, 512×512 with the fast engine: power saver 2.49 s, balanced 2.24 s, performance 2.20 to 2.26 s.
 
 | Peak anonymous memory | Released | Fast |
@@ -397,6 +411,9 @@ Compared by pixel (PNG files differ, as they are compressed differently), seed 7
 - 18 kinds of images through the WebUI (also other samplers, the step-skipping `--cache-mode`s, painted areas), and images after a cancelled one: identical.
 - The tokenizer: 4.45 million comparisons with the old one, no difference.
 
+- Built with GCC 11.4 (Ubuntu 22.04), 12.2 (Debian 12), 13.3 (Ubuntu 24.04), 14.2 (Debian 13) and 15.3 (Fedora 43), six kinds of images each (one and two stages, CFG 3, LoRA, SnapRef, img2img): identical to the released engine on the same system. With glibc 2.41 and later both engines draw slightly different details than with 2.39, because its mathematical functions round differently.
+- Built in virtual machines (KVM on the CPU above) that present themselves as `EPYC-Genoa`, `Cooperlake`, `Icelake-Server` and `Cascadelake-Server`, three images through the WebUI each: identical to the released engine, which takes another library on each of them. As `EPYC-Milan`, without AVX-512, nothing is built, and the WebUI does not use a `bin-fast/` copied there.
+
 `build_fast.sh` compares one image at the end. Another compiler may order additions differently, which moves details as in the sections above without lowering the quality; the script says so when it happens.
 
-Not tried: other computers (Zen 4, Intel), Muse, compilers other than GCC 13.3, the `sapphirerapids` library (needs AMX).
+Not tried: other CPUs themselves (Zen 4, Intel), Muse, other compilers than GCC, the `sapphirerapids` library (needs AMX).

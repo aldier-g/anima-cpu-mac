@@ -358,7 +358,7 @@ index 0000000..234dd3a
 +#endif
 diff --git a/src/ggml-cpu/fast/dit-block.cpp b/src/ggml-cpu/fast/dit-block.cpp
 new file mode 100644
-index 0000000..7fc203e
+index 0000000..b423c77
 --- /dev/null
 +++ b/src/ggml-cpu/fast/dit-block.cpp
 @@ -0,0 +1,1078 @@
@@ -1121,7 +1121,7 @@ index 0000000..7fc203e
 +        }
 +    }
 +    void wait_turn(int64_t tile, int step) const {
-+        while (turn[tile].load(std::memory_order_acquire) != step) _mm_pause();
++        for (fast::patience p; turn[tile].load(std::memory_order_acquire) != step;) p.look_again();
 +    }
 +
 +    // ---- 1. rows of x (or of the text): normalize, modulate, quantize
@@ -2105,23 +2105,44 @@ index 0000000..90f5cee
 +#endif
 diff --git a/src/ggml-cpu/fast/threads.h b/src/ggml-cpu/fast/threads.h
 new file mode 100644
-index 0000000..b1584f1
+index 0000000..bc07413
 --- /dev/null
 +++ b/src/ggml-cpu/fast/threads.h
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,66 @@
 +// What the operations of this folder need to share work between threads
 +#pragma once
 +
 +#include <atomic>
++#include <chrono>
 +#include <cstdint>
 +#include <memory>
 +#include <new>
++#include <thread>
 +
 +#if defined(__x86_64__) || defined(_M_X64)
 +#include <immintrin.h>
 +#endif
 +
 +namespace fast {
++
++// For waiting until another thread has done something. Mostly that takes microseconds, so look again and again at first.
++// When it takes longer, that thread has probably lost its processor: to another program, to another thread of ours where
++// there are more of them than processors, or to another machine on the same host. Then let others run, and when that does
++// not help, sleep a little, which is what a host notices. Looking on would keep the processor from the one that needs it.
++struct patience {
++    int looks = 0;
++    void look_again() {
++        if (++looks < 1000) {
++#if defined(__x86_64__) || defined(_M_X64)
++            _mm_pause();
++#endif
++        } else if (looks < 1300) {
++            std::this_thread::yield();
++        } else {
++            std::this_thread::sleep_for(std::chrono::microseconds(20));
++        }
++    }
++};
 +
 +struct barrier {
 +    std::atomic<int> count{0}, turn{0};
@@ -2131,11 +2152,7 @@ index 0000000..b1584f1
 +            count.store(0, std::memory_order_relaxed);
 +            turn.store(t + 1, std::memory_order_release);
 +        } else {
-+            while (turn.load(std::memory_order_acquire) == t) {
-+#if defined(__x86_64__) || defined(_M_X64)
-+                _mm_pause();
-+#endif
-+            }
++            for (patience p; turn.load(std::memory_order_acquire) == t;) p.look_again();
 +        }
 +    }
 +};
