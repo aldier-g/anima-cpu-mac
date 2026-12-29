@@ -45,6 +45,7 @@ git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-bands.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-phase-mmap.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-esrgan-bands.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-hires.patch"
+git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-stem-once.patch"
 "$CMAKE" -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DSD_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
   -DSD_OPENSSL=OFF -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_WEBP=ON -DSD_USE_SYSTEM_WEBP=OFF -DSD_WEBM=OFF \

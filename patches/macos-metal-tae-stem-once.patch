@@ -1,0 +1,177 @@
+--- a/src/model/vae/tae.hpp
++++ b/src/model/vae/tae.hpp
+@@ -212,6 +212,8 @@
+         blocks["conv"] = std::shared_ptr<GGMLBlock>(new Conv2d(channels * stride, channels, {1, 1}, {1, 1}, {0, 0}, {1, 1}, false));
+     }
+ 
++    int get_stride() const { return stride; }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) override {
+         auto conv = std::dynamic_pointer_cast<UnaryBlock>(blocks["conv"]);
+         auto h    = x;
+@@ -259,6 +261,9 @@
+     }
+ 
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* past) {
++        // x and past are read-only: the stem-once path can share them
++        // between the two temporal computations. In-place operations
++        // below apply only to newly computed convolution outputs.
+         // x: [n, channels, h, w]
+         auto conv0 = std::dynamic_pointer_cast<Conv2d>(blocks["conv.0"]);
+         auto conv1 = std::dynamic_pointer_cast<Conv2d>(blocks["conv.2"]);
+@@ -470,27 +475,51 @@
+ 
+     // Only TAEHV's single-frame Anima entry point can select this experiment.
+     ggml_tensor* forward_image_banded(GGMLRunnerContext* ctx, ggml_tensor* z) {
++        return forward_impl(ctx, z, image_bands_allowed(ctx, z, t_downscale));
++    }
++
++    // Before padding a single still image to four identical frames, compute
++    // the first spatial stem and one identical temporal pair per band.
++    // Keep the identical downsampled frame once and feed both temporal
++    // inputs explicitly to the first MemBlock.
++    // Keep the original temporal pool and all of its weight arithmetic.
++    ggml_tensor* try_forward_image_stem_once(GGMLRunnerContext* ctx, ggml_tensor* z) {
++        const char* flag = std::getenv("ANIMA_METAL_TAE_STEM_ONCE");
++        const auto it = blocks.find("2");
++        const auto first_pool = it == blocks.end() ? nullptr : std::dynamic_pointer_cast<TPool>(it->second);
++        if (!flag || std::string(flag) != "1" || !image_bands_allowed(ctx, z, 1) ||
++            !ggml_is_contiguous(z) || num_layers < 1 || num_blocks < 1 || !first_pool || first_pool->get_stride() != 2) {
++            return nullptr;
++        }
++        LOG_INFO("Anima Metal TAE encoder stem-once enabled");
++        // Materialize a contiguous copy before slicing bands, without
++        // replicating the input frame. Direct input views gave a larger
++        // measured process footprint on the A18 Pro.
++        z = ggml_cont(ctx->ggml_ctx, z);
++        return forward_impl(ctx, z, true, true);
++    }
++
++    ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
++        return forward_impl(ctx, z, false);
++    }
++
++private:
++    bool image_bands_allowed(GGMLRunnerContext* ctx, ggml_tensor* z, int64_t frames) {
+         const char* flag = std::getenv("ANIMA_METAL_TAE_ENCODE_BANDS");
+-        const bool allowed = flag && std::string(flag) == "1" &&
++        return flag && std::string(flag) == "1" &&
+                              TAEBands::budget() >= (int64_t(64) << 20) &&
+                              sd_backend_is(ctx->backend, "MTL") && !ctx->conv2d_direct_enabled &&
+                              !ctx->circular_x_enabled && !ctx->circular_y_enabled &&
+                              !ctx->weight_adapter && !(ctx->conv_scale > 0.f && ctx->conv_scale != 1.f) &&
+                              patch_size == 1 && z->type == GGML_TYPE_F32 && z->ne[2] == 3 &&
+-                             z->ne[3] == t_downscale && t_downscale == 4 &&
++                             z->ne[3] == frames && t_downscale == 4 &&
+                              z->ne[0] > 0 && z->ne[1] > 0 && z->ne[0] % 16 == 0 &&
+                              z->ne[1] % 16 == 0 && z->ne[0] <= 1824 && z->ne[1] <= 1824 &&
+                              z->ne[0] * z->ne[1] >= 512 * 512 &&
+                              z->ne[0] * z->ne[1] <= 1248 * 1824;
+-        return forward_impl(ctx, z, allowed);
+-    }
+-
+-    ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
+-        return forward_impl(ctx, z, false);
+-    }
+-
+-private:
+-    ggml_tensor* forward_impl(GGMLRunnerContext* ctx, ggml_tensor* z, bool banded) {
++    }
++
++    ggml_tensor* forward_impl(GGMLRunnerContext* ctx, ggml_tensor* z, bool banded, bool stem_once = false) {
+         auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["0"]);
+ 
+         if (patch_size > 1) {
+@@ -508,6 +537,16 @@
+             auto conv = std::dynamic_pointer_cast<UnaryBlock>(blocks[std::to_string(index++)]);
+ 
+             if (banded && i == 0) {
++                auto first_stage = [&](ggml_tensor* x) {
++                    auto y = stem(x);
++                    if (stem_once) {
++                        // Two identical stem frames form one TPool input pair.
++                        // Use the original conv weights and accumulation, but
++                        // compute only one pair, not two identical pairs.
++                        y = ggml_repeat_4d(ctx->ggml_ctx, y, y->ne[0], y->ne[1], y->ne[2], 2);
++                    }
++                    return conv->forward(ctx, pool->forward(ctx, y));
++                };
+                 // Two 3x3 convolutions (stem and stride-2 downsample) reach
+                 // two input rows. Work in output-row coordinates to preserve
+                 // the stride phase. TPool only mixes temporal channels.
+@@ -516,14 +555,14 @@
+                 const int64_t band = std::max<int64_t>(32, TAEBands::budget() / per_row - 2);
+                 const int64_t n = (H + band - 1) / band;
+                 if (n == 1) {
+-                    h = conv->forward(ctx, pool->forward(ctx, stem(h)));
++                    h = first_stage(h);
+                 } else {
+                     std::vector<ggml_tensor*> outs;
+                     for (int64_t k = 0; k < n; ++k) {
+                         const int64_t y0 = H * k / n, y1 = H * (k + 1) / n;
+                         const int64_t a = std::max<int64_t>(0, y0 - 1), b = std::min(H, y1 + 1);
+                         auto x = ggml_ext_slice(ctx, h, 1, 2 * a, 2 * b);
+-                        auto y = conv->forward(ctx, pool->forward(ctx, stem(x)));
++                        auto y = first_stage(x);
+                         outs.push_back(ggml_ext_slice(ctx, y, 1, y0 - a, y1 - a));
+                     }
+                     h = ggml_ext_vec_concat(ctx, outs, 1);
+@@ -540,9 +579,22 @@
+                     // MemBlock; split each frame only in spatial rows.
+                     const int64_t cost = 9 * 2 * h->ne[2] * h->ne[0] * 2;
+                     const int64_t band = std::max<int64_t>(12, TAEBands::budget() / std::max<int64_t>(1, cost) - 6);
+-                    h = TAEBands::run_frames(ctx, h, nullptr, band, 3, [&](const std::vector<ggml_tensor*>& in) {
++                    auto forward_block = [&](const std::vector<ggml_tensor*>& in) {
+                         return block->forward(ctx, in[0], in[1]);
+-                    });
++                    };
++                    if (stem_once && i == 0 && j == 0) {
++                        // Two identical downsampled inputs need two different
++                        // MemBlock computations: past=zero for frame 0 and
++                        // past=the original frame for frame 1. Share the
++                        // read-only input, but never share the outputs.
++                        GGML_ASSERT(h->ne[3] == 1);
++                        auto first = TAEBands::run(ctx, {h, nullptr}, band, 3, 1, forward_block);
++                        auto second = TAEBands::run(ctx, {h, h}, band, 3, 1, forward_block);
++                        h = ggml_concat(ctx->ggml_ctx, first, second, 3);
++                        GGML_ASSERT(h->ne[3] == 2);
++                    } else {
++                        h = TAEBands::run_frames(ctx, h, nullptr, band, 3, forward_block);
++                    }
+                     continue;
+                 }
+                 auto mem   = ggml_ext_pad_ext(ctx, h, 0, 0, 0, 0, 0, 0, 1, 0);
+@@ -861,16 +913,23 @@
+         auto encoder = std::dynamic_pointer_cast<TinyVideoEncoder>(blocks["encoder"]);
+ 
+         int64_t num_frames = x->ne[3];
+-        if (num_frames % encoder->t_downscale) {
+-            // pad to multiple of encoder->t_downscale at the end
+-            auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
+-            for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
+-                x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
+-            }
+-        }
+-        x = version == VERSION_ANIMA && !is_wide && num_frames == 1
+-                ? encoder->forward_image_banded(ctx, x)
+-                : encoder->forward(ctx, x);
++        ggml_tensor* encoded = nullptr;
++        if (version == VERSION_ANIMA && !is_wide && num_frames == 1) {
++            encoded = encoder->try_forward_image_stem_once(ctx, x);
++        }
++        if (!encoded) {
++            if (num_frames % encoder->t_downscale) {
++                // pad to multiple of encoder->t_downscale at the end
++                auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
++                for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
++                    x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
++                }
++            }
++            encoded = version == VERSION_ANIMA && !is_wide && num_frames == 1
++                          ? encoder->forward_image_banded(ctx, x)
++                          : encoder->forward(ctx, x);
++        }
++        x = encoded;
+         if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_ltxav(version)) {
+             // (W, H, C, T) -> (W, H, T, C)
+             x = ggml_cont(ctx->ggml_ctx, ggml_permute(ctx->ggml_ctx, x, 0, 1, 3, 2));
