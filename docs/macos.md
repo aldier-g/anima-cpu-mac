@@ -87,7 +87,7 @@ directly comparable with the upstream Linux/EPYC 832×1216 two-stage benchmark.
 The independent 512×512 synthetic-latent TAE test measured CPU–Metal mean absolute error
 0.0000873 after the alignment fix versus 0.2254 with broken GPU mmap. At 768×768 the corrected
 MAE was 0.0000881. These are numeric tensor deviations, not a subjective image quality score.
-Normal images were visually inspected as well.
+Normal images were visually inspected as well. A separate clean rebuild from the pinned sources reproduced the same PNG SHA-256 and generated the 512×512 benchmark in 18.21 s; the v1.3 WebUI's 38 tests all passed, and localhost plus token-authenticated LAN generation were verified.
 
 Tested: native build, local WebUI, authenticated home-LAN access, standard 512×512 generation,
 TAE decode up to 1024×1024. The last is **decode-only**, not a 1024×1024 generation benchmark.
