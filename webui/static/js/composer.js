@@ -30,7 +30,7 @@ export function composer() {
           h('span.fill'),
           () => (form.prompt.v ? iconButton('x', t('消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
       h('div.tools',
-        button('tag', t('セット/タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
+        button('tag', t('タグ'), (e) => (docked.peek() ? dock(false) : openTags(e.currentTarget)), { title: t('日本語のタグ一覧から選ぶ'), class: 'btn tag-open', 'aria-expanded': () => (band.v ? String(docked.v) : null) }),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
         button('clock', t('履歴'), (e) => openHistory(e.currentTarget), { title: t('使ったプロンプトから選ぶ') }),
         button('folder', t('プリセット'), (e) => openPresets(e.currentTarget), { title: t('設定をまとめて保存・呼び出し') })),
@@ -208,29 +208,58 @@ function selectedTags() {
     })));
 }
 
-let tagTab = '人物';
-export const openTags = async (anchor, group) => { await loadTags(); showTags(anchor, group || tagTab); };
+const tagGroup = signal('人物');
+const tagQuery = signal('');
+// Where there is room the tags have a column of their own: open at first in a wide window, closed in a middling one.
+const WIDE = matchMedia('(min-width: 1440px)');
+const MIDDLE = matchMedia('(min-width: 1181px)');
+const bandNow = () => (WIDE.matches ? 'wide' : MIDDLE.matches ? 'middle' : '');
+const band = signal(bandNow());
+for (const m of [WIDE, MIDDLE]) m.addEventListener('change', () => { band.v = bandNow(); });
+const dockOpen = { wide: signal(stored('tags.wide') ?? true), middle: signal(stored('tags.middle') ?? false) };
+const docked = computed(() => !!band.v && dockOpen[band.v].v);
+function dock(open) { const at = band.peek(); dockOpen[at].v = open; stored(`tags.${at}`, open); }
+
+export const openTags = async (anchor, group) => {
+  await loadTags();
+  if (group) tagGroup.v = group;
+  tagQuery.v = '';
+  if (!band.peek()) { showTags(anchor); return; }
+  dock(true);
+  setTimeout(() => { const box = document.querySelector('.tagdock'); showGroup(box); box?.querySelector('input')?.focus(); });
+};
+const showGroup = (box) => box?.querySelector('nav [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer') : anchor);  // leaves the prompt in sight
-const showTags = panel((anchor, group) => {
-  const tab = signal(Math.max(0, tags.groups.findIndex((g) => g.name === group)));
-  const query = signal('');
-  effect(() => { tagTab = tags.groups[tab.v].name; });
+
+function tagBox(close, closeClass) {
+  const tab = computed(() => Math.max(0, tags.groups.findIndex((g) => g.name === tagGroup.v)));
   const selected = computed(() => words(form.prompt.v));
   const category = (group, i) => {
     const count = computed(() => group.list.filter((item) => hasTag(selected.v, item.tag)).length);
-    return h('button', { type: 'button', 'aria-current': () => (!query.v && tab.v === i ? 'true' : 'false'),
-      onclick: () => { search.value = query.v = ''; tab.v = i; } },
+    return h('button', { type: 'button', 'aria-current': () => (!tagQuery.v && tab.v === i ? 'true' : 'false'),
+      onclick: () => { tagQuery.v = ''; tagGroup.v = group.name; } },
     t(group.name), () => count.v ? h('span.tag-badge', count.v) : null);
   };
   const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (hasTag(selected.v, item.tag) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
-  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), oninput: (e) => { query.v = e.target.value; } });
-  const pop = popover(beside(anchor), h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
-    iconButton('x', t('閉じる'), () => pop.close(), { class: 'ib tag-close' })),
+  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; } });
+  return h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
+    iconButton('x', t('閉じる'), close, { class: `ib ${closeClass}` })),
     h('div.tagbox-in', h('nav', tags.groups.map(category)),
-      h('div.taglist', () => { const list = query.v.trim() ? suggest(query.v, 60) : tags.groups[tab.v].list; return list.length ? list.map(chip) : h('p.none', t('見つかりません')); }))), { side: 'right', cls: 'tagpop' });
-  pop.el.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  if (innerWidth > 860) search.focus();
+      h('div.taglist', () => { const list = tagQuery.v.trim() ? suggest(tagQuery.v, 60) : tags.groups[tab.v].list; return list.length ? list.map(chip) : h('p.none', t('見つかりません')); })));
+}
+
+const showTags = panel((anchor) => {
+  const pop = popover(beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
+  showGroup(pop.el);
+  if (innerWidth > 860) pop.el.querySelector('input').focus();
 });
+
+export function tagDock() {
+  const ready = signal(false);
+  loadTags().then(() => { ready.v = true; });
+  const close = () => { dock(false); document.querySelector('.tag-open')?.focus(); };
+  return h('section.tagdock', { 'aria-label': t('タグ'), hidden: () => !docked.v }, () => (docked.v && ready.v ? untracked(() => tagBox(close, 'dock-close')) : null));
+}
 
 const openHistory = panel((anchor) => {
   const query = signal('');

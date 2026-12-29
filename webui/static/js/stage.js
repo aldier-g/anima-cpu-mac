@@ -184,7 +184,13 @@ export function strip() {
   });
   effect(() => { const now = focus.v; changedAt.v; for (const [uid, el] of nodes) el.setAttribute('aria-current', uid === now ? 'true' : 'false'); });
   effect(() => off);
-  return h('aside.strip', { 'aria-label': t('最近の絵') },
+  const roll = (e) => { // it lies on its side: an ordinary mouse wheel moves it, too
+    const el = e.currentTarget;
+    if (innerWidth <= 860 || e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault();
+    el.scrollLeft += e.deltaY * (e.deltaMode ? 24 : 1);
+  };
+  return h('aside.strip', { 'aria-label': t('最近の絵'), onwheel: roll },
     () => (queue.v.count ? h('button.waiting', { type: 'button', onclick: (e) => openQueue(e.currentTarget), title: t('待ち列を見る') }, h('b', queue.v.count), h('span', queue.v.paused ? t('停止中') : t('待ち'))) : null),
     () => (queue.v.current ? h('button', { type: 'button', class: () => (focus.v ? 'mini doing' : 'mini doing on'), title: t('描いている絵'), onclick: () => look(null, 'live') }, small, h('div.bar', bar)) : null),
     list);

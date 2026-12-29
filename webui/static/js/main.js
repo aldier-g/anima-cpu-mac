@@ -2,7 +2,7 @@
 import { h, effect, icon, t, setLanguage, stored, typing, key, duration, signal, panel } from './core.js';
 import { boot, openForm, connect, sync, view, queue, server, toasts, dismiss, on, api, failed, toast, live, form, undo, favourite, fill, pictures, values, replaced } from './store.js';
 import { iconButton, button } from './controls.js';
-import { composer, start } from './composer.js';
+import { composer, start, tagDock } from './composer.js';
 import { stage, strip, focus, fraction, beat, remove, openQueue } from './stage.js';
 import { browse, browseKey } from './browse.js';
 import { mark, chip } from './meter.js';
@@ -131,7 +131,7 @@ async function main() {
   openForm();
   let left = null;
   const panes = { draw: null, browse: null };
-  const make = { draw: panel(() => h('div.drawing', left = composer(), stage(), strip())), browse: panel(browse) }; // they live on when the view changes
+  const make = { draw: panel(() => h('div.drawing', left = composer(), tagDock(), stage(), strip())), browse: panel(browse) }; // they live on when the view changes
   const main_ = h('div.view.loading-images');
   app.replaceChildren(header(), main_, h('nav.tabs.bottom', tab('draw', t('描く'), '1'), tab('browse', t('見る'), '2')), dropping());
   document.body.append(messages());
