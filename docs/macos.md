@@ -180,7 +180,7 @@ The existing default profile is unchanged.
 
 ## Experimental image upscaling
 
-The separate RealESRGAN x4 CLI upscaling path can use Metal row bands for
+The separate RealESRGAN x4 upscaling path, available from the WebUI as well as the CLI, can use Metal row bands for
 the final stage. At the fixed 192-pixel tile size, local tests measured a
 936→238 MiB compute-workspace reduction with matching PNGs and comparable
 timing. See [ESRGAN row bands](metal-esrgan-bands.md) for opt-in and

@@ -2,7 +2,7 @@
 
 [日本語](webui.md) | English
 
-A page for drawing, looking and searching in the browser. It runs on Python's standard library alone, so there is nothing to install after `install.sh` (no `pip`, no `npm`). It is meant for desktop computers and has not been tried on Muse's VM.
+A page for drawing, looking and searching in the browser. It runs on Python's standard library alone, so there is nothing to install after `install.sh` (no `pip`, no `npm`). This fork supports desktop and phone layouts. See the [README](../README.en.md#webui-enhancements-in-this-fork) for the enhancements.
 
 <img src="images/webui.jpg" width="860" alt="The WebUI">
 
@@ -42,7 +42,7 @@ bash ~/anima-cpu/webui.sh --lan
 
 ## Draw
 
-- Write the **prompt** as tags. **Tags** offers a list of 660 to choose from; typing Japanese suggests the English tag.
+- Write the **prompt** as tags. **Tags** supports Japanese/English search and category selection; the selected count and tags can also be viewed or removed at the bottom of the mobile screen.
 - **Finish** shows how long a picture will take on this computer. That is learned only from the pictures drawn on it, and the time left is put right with every step. For the first picture, and the first one after an update of `sd-cli` or a change of the number of threads, the numbers appear when the first step is done.
 - The picture appears while it is drawn. More can wait in the queue; ∞ keeps drawing until you stop it.
 - **All settings** has everything: sampler, CFG, two-stage drawing, sigmas and so on. What differs from the standard is marked; click the mark to put it back.
@@ -54,6 +54,7 @@ bash ~/anima-cpu/webui.sh --lan
 | **Reference** | Draws the character of one picture in another scene (SnapRef) |
 | **Base image** | Redraws a picture, or only the part you paint; outside of it not a pixel changes |
 | **Refine** | Works out the details of a finished picture at 1.5 times the size |
+| **4× upscale · PNG** | Apple Silicon only. Uses the RealESRGAN anime x4 model to save a separate image. See [model setup and size limits](metal-esrgan-bands.md#webui-integration-apple-silicon) |
 | **Comparison table** | Varies one or two settings and shows the results side by side; can be saved as one picture |
 
 ### LoRA formats
@@ -63,6 +64,7 @@ LoRAs in the sd-scripts format (`lora_unet_*`) and in the ComfyUI format (`diffu
 - Converting a 132 MB LoRA took about 0.1 s and 17 MB of memory.
 - Whether a LoRA is converted already is told by its weights, not its name: files converted by hand earlier are found too, and a LoRA trained again is converted again.
 - A LoRA present in two formats is listed once.
+- A PNG/JPG/JPEG/WebP with the same base name in the same folder (e.g. `sample.safetensors` and `sample.png`) is displayed as the LoRA cover.
 
 The same on the command line; it prints the path of a file sd-cli can use:
 
