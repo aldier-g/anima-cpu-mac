@@ -27,7 +27,7 @@ seconds when nothing changed:
 
 ```sh
 if [ -d /home/hatch/anima-cpu/.git ]; then git -C /home/hatch/anima-cpu pull -q --ff-only
-elif [ ! -f /home/hatch/anima-cpu/install.sh ]; then git clone -q --depth 1 https://github.com/sepiablue-ai/anima-cpu /home/hatch/anima-cpu; fi
+elif [ ! -f /home/hatch/anima-cpu/install.sh ]; then git clone -q --depth 1 https://github.com/robustonian/anima-cpu /home/hatch/anima-cpu; fi
 bash /home/hatch/anima-cpu/install.sh
 ```
 
@@ -55,9 +55,10 @@ bin-lowmem/sd-cli --diffusion-model anima-q4.gguf --llm qwen3-q4.gguf \
   range, and that your replies will be slow until it finishes: you run on the same CPU.
 - **Run it in the foreground and wait.** On Muse a process left in the background may stop when you end your turn.
 - **`bin-fast/sd-cli`.** Where this file exists, use it instead of `bin-lowmem/sd-cli`: same options, the same image to
-  the last pixel, in about half the time. `bash /home/hatch/anima-cpu/tools/build_fast.sh` builds it, once; it needs git,
-  cmake, g++ and a CPU with AVX-512 VNNI, and says so if something is missing. Building keeps all cores busy for minutes
-  and has not been tried on Muse, so do it only when the user asks for more speed.
+  the last pixel, in 50 to 75 % of the time. If it says `failed to initialize backend`, it was built for another CPU: go back
+  to `bin-lowmem/sd-cli`. `bash /home/hatch/anima-cpu/tools/build_fast.sh` builds it, once; it needs git, cmake, g++, 3.5 GB
+  of free memory (Muse's VM has less) and a CPU with AVX-512 VNNI, and says so if something is missing. Building keeps all
+  cores busy for minutes, so do it only when the user asks for more speed.
 - **Size.** 512×512 with 4 steps by default. For better quality, `-W 512 -H 768 --steps 8`. Never go below the pixel count of 512×512 (`-W 416 -H 640`, for a full body, is just above it).
 - **Large images: two stages.** For anything of about 0.8 megapixels or more, such as 832×1216, do not sample all steps
   at full size. Replace `-W 512 -H 512 --steps 4` with:

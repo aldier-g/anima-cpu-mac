@@ -4,6 +4,8 @@
 
 **バージョン: v1.2**（[変更履歴](#変更履歴)。モデルの Anima Turbo v1.1 とは別の番号）
 
+> このリポジトリは [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu)（以下「本家」）の **fork** です。本家の v1.2 に、WebUI と高速エンジンなどを足しています → [本家との違い](#本家との違い)
+
 GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima のイラストを生成するための手順とスクリプトです。
 
 非公式のプロジェクトで、Anima の開発元（CircleStone Labs）、stable-diffusion.cpp、SnapRef とは関係ありません。
@@ -26,9 +28,22 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
   - 832×1216 などの大きい画像は、半分のサイズで描いてから拡大して仕上げる二段階生成で、時間が約4割になる（Muse の実測で 1段階約7分 → v1.1 で 2分58秒〜3分15秒 → v1.2 で 2分09秒〜2分19秒）。v1.2 では `--vae-tiling` も不要になった。同じシードでも1段階とは構図が変わる
   - キャラLoRAを使うと以前（Q3）は約1.3倍かかった。WSL2（512×512）では上乗せがほぼなくなり、Muse の 832×1216 二段階生成では v1.1 の 200.4秒 → v1.2 で 184.7秒（-8%）になった
 - **ブラウザで描いて、見て、探せる WebUI**（`bash webui.sh`。追加のインストールは不要。詳しくは [docs/webui.md](docs/webui.md)）
-- **絵を 1 画素も変えずに、約半分の時間で描く高速エンジン**（AVX-512 VNNI のある CPU 用。`bash tools/build_fast.sh` で一度ビルドする。詳しくは[下](#高速エンジンavx-512)）
+- **絵を 1 画素も変えずに、速く描く高速エンジン**（Ryzen AI Max+ 395 で約半分の時間。AVX-512 VNNI のある CPU 用。`bash tools/build_fast.sh` で一度ビルドする。詳しくは[下](#高速エンジンavx-512)）
 - sd-scripts形式・ComfyUI形式のキャラLoRAを sd.cpp 形式に変換して適用可能（`tools/convert_lora.py`、手順は SKILL.md。WebUI では自動）
 - **LoRAなしで、参照画像1枚からキャラを再現**（[SnapRef](https://github.com/ArcAnima/SnapRef) v3 を sd.cpp に移植。`-r 画像 --snapref snapref_v3.safetensors`）。同じ参照画像の2枚目からは、保存した解析結果を使うので短くなる（Muse 実測：v1.2 832×1216 二段階で 3分45秒 → 3分11秒、v1.1 512×512 混雑時で 3分15秒 → 2分38秒）
+
+## 本家との違い
+
+| | 本家 v1.2 | この fork |
+|---|---|---|
+| コマンドラインで描く（`install.sh`、モデル、配布版の sd-cli） | あり | 同じ |
+| [WebUI](#webui) | – | あり |
+| [高速エンジン](#高速エンジンavx-512)（AVX-512 VNNI のある CPU 用） | – | あり |
+| ComfyUI 形式の LoRA の変換 | – | あり |
+
+- 足したものを使わなければ、本家と同じように動きます。`install.sh` は本家のままで、モデルも sd-cli も本家と同じものを取得します。本家で入れた `~/anima/` があれば、入れ直さずにそのまま使えます。
+- 足した部分は主に `webui/`、`tools/build_fast.sh`、`patches/fast_*.patch` です。本家の作者が作ったものではないので、これらについて本家に問い合わせないでください。
+- このページにある Muse と WSL2 の実測は、本家によるものです。
 
 ## v1.1 と v1.2 の比較（832×1216 二段階生成、Muse 実測、2026-12-27）
 
@@ -82,12 +97,14 @@ GPUなしのCPU環境（Muse VMなど、空きメモリ約1.1GB）で Anima の�
 
 ## インストール
 
-Linux x86_64 用。`curl` と `sha256sum`、zip 展開用に `unzip` か `python3` が必要。
+Linux x86_64 用。`curl` と `sha256sum`、zip 展開用に `unzip` か `python3` が必要。配布版の sd-cli は glibc 2.38 以降（Ubuntu 24.04、Debian 13 など）で動く。Ubuntu 22.04 や Debian 12 では起動しない（本家も同じ）。
 
 ```sh
-git clone --depth 1 https://github.com/sepiablue-ai/anima-cpu ~/anima-cpu
+git clone --depth 1 https://github.com/robustonian/anima-cpu ~/anima-cpu
 bash ~/anima-cpu/install.sh
 ```
+
+- 本家を `~/anima-cpu` に clone してある場合は、別のフォルダに clone してください（モデルなどを置く `~/anima/` は共用できます）。
 
 - `~/anima/` に sd-cli（`bin-lowmem/`）とモデルを置く（保存先は環境変数 `ANIMA_HOME` で変更可）。合計約2GB。以前の `bin/`・`bin-snapref/`・`anima-q3.gguf` には触らない。
 - リポジトリの `assets/` にファイルがあれば、ダウンロードせずにそれを使う（SHA256 は同じように照合する）。
@@ -121,13 +138,21 @@ bash ~/anima-cpu/webui.sh
 
 使い方と実測は [docs/webui.md](docs/webui.md)。
 
+### ほかの端末から使う
+
+```sh
+bash ~/anima-cpu/webui.sh --lan
+```
+
+起動時に表示される鍵付きの URL（`http://…:7860/?token=…`）を、同じネットワークの PC やスマホで一度開きます。次からは `?token=…` なしでも開けます。描くのは WebUI を動かしているパソコンなので、端末には何も入れません。`--lan` を付けなければ、そのパソコンからしか開けません。詳しくは [docs/webui.md](docs/webui.md#ほかの端末から使う)。
+
 ## 高速エンジン（AVX-512）
 
 ```sh
 bash ~/anima-cpu/tools/build_fast.sh
 ```
 
-AVX-512 VNNI のある CPU（AMD Zen 4 / Zen 5、Intel Ice Lake や Cascade Lake 以降のサーバー用など）で使えます。描く絵は配布版の sd-cli と **1 画素も変わらず**、時間は約半分です。
+AVX-512 VNNI のある CPU（AMD Zen 4 / Zen 5、Intel Ice Lake や Cascade Lake 以降のサーバー用など）で使えます。描く絵は配布版の sd-cli と **1 画素も変わりません**。時間は、AVX-512 BF16 もある CPU（Zen 4 / Zen 5、Cooper Lake など）で約半分、BF16 のない CPU（Ice Lake、Cascade Lake など）で約 7 割です。
 
 AMD Ryzen AI Max+ 395（16 コア、電力 54 W の設定）、2026-12-29 の実測。`sd-cli` の起動から保存まで、新旧を交互に 3 回ずつ、毎回 8 秒休ませた中央値:
 
@@ -141,9 +166,29 @@ AMD Ryzen AI Max+ 395（16 コア、電力 54 W の設定）、2026-12-29 の実
 | 専有メモリの最大（512×512／832×1216／SnapRef） | 219／518／725 MB | 172／495／194 MB | |
 
 - WebUI は自動でこちらを使う（設定 → エンジン → 描くエンジン で「標準」に戻せる）。コマンドラインでは `bin-lowmem/sd-cli` の代わりに `bin-fast/sd-cli` を使う。オプションは同じ。
-- ビルドは一度だけで、2〜15分（上の CPU で 2分40秒）。`git`・`cmake`・`g++` と、約 1 GB の空きが必要（`~/.cache/anima-cpu/fast`。終わったら消してよい）。ソースは GitHub の決まったコミットから取る。sudo は使わない。CPU が対応していなければ、何も入れずにそう表示する。
+- ビルドは一度だけで、2〜15分（上の CPU で 2分40秒）。`git`・`cmake`・`g++`、3.5 GB の空きメモリ、約 1 GB のディスクの空き（`~/.cache/anima-cpu/fast`。終わったら消してよい）が必要。ソースは GitHub の決まったコミットから取る。sudo は使わない。CPU が対応していなければ、何も入れずにそう表示する。
 - 最後に同じ絵を新旧で描いて比べ、結果を表示する。`bin-lowmem/` には触らない。やめるときは `~/anima/bin-fast` を消すだけでよい。
-- 確かめたこと: 大きさ・ステップ数・CFG・LoRA・下絵・SnapRef などを変えた 55 通りで、すべての画素が一致（GCC 13.3）。速さを実機で測ったのは上の CPU だけで、Muse では未確認。仕組みと計測の詳細は [docs/benchmarks.md](docs/benchmarks.md#the-fast-engine-bin-fast-2026-12-29)（英語）。
+- 確かめたこと: 大きさ・ステップ数・CFG・LoRA・下絵・SnapRef などを変えた 55 通りで、すべての画素が一致。仕組みと計測の詳細は [docs/benchmarks.md](docs/benchmarks.md#the-fast-engine-bin-fast-2026-12-29)（英語）。
+
+### ほかのマシンで動かなくならないか
+
+動かなくなることはありません。高速エンジンは配布版に**追加する**もので、置き換えないからです。`build_fast.sh` を実行しなければ、本家と同じ配布版の sd-cli で描きます。
+
+- **AVX-512 VNNI のない CPU:** `build_fast.sh` は何も入れずに終わり、配布版がそのまま動きます。
+- **`~/anima/` を別のマシンへコピーしたとき:** WebUI は、CPU が対応しているか、起動できるかを確かめ、だめなら自動で配布版で描きます。コマンドラインで `bin-fast/sd-cli` を直接使うと、対応していない CPU では `failed to initialize backend` と出て描けません。`bin-lowmem/sd-cli` を使うか、そのマシンで `build_fast.sh` を実行してください。
+- **メモリが少ないとき:** 動かすのに要るメモリは配布版と同じくらいです。ビルドだけは 3.5 GB の空きが必要で、Muse の VM（約 1.1 GB）ではできません。
+- **ビルドに失敗したとき:** 何も変わらず、配布版がそのまま動きます。
+
+確かめた環境（2026-12-29）:
+
+| 環境 | 結果 |
+|---|---|
+| AVX-512 VNNI のある CPU: Zen 4、Cooper Lake、Ice Lake、Cascade Lake | その環境でビルドでき、絵は配布版と全画素一致 |
+| AVX-512 のない CPU: Zen 3 | ビルドは何も入れずに終わり、WebUI は配布版で描く |
+| GCC 11〜15（Ubuntu 22.04 / 24.04、Debian 12 / 13、Fedora 43） | どれでもビルドでき、LoRA や SnapRef を含む 6 種類の絵が全画素一致 |
+| 混んでいるパソコン、使えるコアを絞ったコンテナ、混んだホストの上の VM | 配布版より速いまま（5〜7 割の時間） |
+
+CPU の種類は、Ryzen AI Max+ 395 の上の仮想マシンで切り替えたものです。ほかの CPU の実機と Muse では、まだ試していません。
 
 ## 生成のしかた（コマンドライン）
 
@@ -197,7 +242,7 @@ Animaは CircleStone Labs Non-Commercial License。モデルと派生物（LoRA�
 ### 未リリース
 
 - WebUI を追加（`webui.sh`、[docs/webui.md](docs/webui.md)）
-- 高速エンジンを追加（`tools/build_fast.sh`）。AVX-512 VNNI のある CPU で、絵を 1 画素も変えずに約半分の時間で描く
+- 高速エンジンを追加（`tools/build_fast.sh`）。AVX-512 VNNI のある CPU で、絵を 1 画素も変えずに速く描く（Ryzen AI Max+ 395 で約半分の時間）
 - `tools/convert_lora.py` が ComfyUI 形式の LoRA にも対応。`--auto` を付けると、必要なときだけ変換し、2 回目からは変換済みのファイルを自動で見つけて使う。変換のメモリを削減（132 MB の LoRA で 142 → 17 MB）
 
 ### v1.2（2026-12-27）

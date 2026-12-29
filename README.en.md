@@ -4,6 +4,8 @@
 
 **Version: v1.2** ([changes](#changes); not related to the number of the model, Anima Turbo v1.1)
 
+> This repository is a **fork** of [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) ("the original" below). It adds a WebUI, a fast engine and more to v1.2 of the original → [What this fork adds](#what-this-fork-adds)
+
 Steps and scripts for generating Anima illustrations on a CPU-only machine without a GPU (such as a Muse VM with about 1.1 GB of free memory).
 
 This is an unofficial project, not affiliated with Anima's developer (CircleStone Labs), stable-diffusion.cpp or SnapRef.
@@ -26,7 +28,7 @@ This is an unofficial project, not affiliated with Anima's developer (CircleSton
   - Large images such as 832×1216 take about 40% of the time in two stages: drawn at half size, then enlarged and finished (measured on Muse: about 7 min in one stage → 2 min 58 s to 3 min 15 s in v1.1 → 2 min 09 s to 2 min 19 s in v1.2). In v1.2 `--vae-tiling` is no longer needed. The composition differs from one stage for the same seed
   - A character LoRA used to make it about 1.3 times longer (Q3); on WSL2 (512×512) it adds almost nothing, and on Muse (two-stage 832×1216) it went from 200.4 s in v1.1 to 184.7 s in v1.2 (-8%)
 - **A WebUI to draw, browse and search in the browser** (`bash webui.sh`; nothing more to install, see [docs/webui.en.md](docs/webui.en.md))
-- **A fast engine: the same images, to the last pixel, in about half the time** (for CPUs with AVX-512 VNNI; `bash tools/build_fast.sh` builds it once, see [below](#the-fast-engine-avx-512))
+- **A fast engine: the same images, to the last pixel, in less time** (about half on a Ryzen AI Max+ 395; for CPUs with AVX-512 VNNI; `bash tools/build_fast.sh` builds it once, see [below](#the-fast-engine-avx-512))
 - Converts character LoRAs in sd-scripts or ComfyUI format to the sd.cpp format so they can be applied (`tools/convert_lora.py`; see SKILL.md. The WebUI does it by itself)
 - **Draws the character of one reference picture, without a LoRA** ([SnapRef](https://github.com/ArcAnima/SnapRef) v3, ported to sd.cpp: `-r picture --snapref snapref_v3.safetensors`). From the second image of the same picture on, what was read from it is reused, which takes less time (measured on Muse: 3 min 45 s → 3 min 11 s at two-stage 832×1216 in v1.2; 3 min 15 s → 2 min 38 s at 512×512 busy in v1.1)
 
@@ -80,14 +82,29 @@ From left: the reference picture, with SnapRef, without SnapRef (same prompt and
 - The port gives the same results as the official SnapRef node for ComfyUI: with the same model and seed, ComfyUI and sd.cpp differ as little as they do without SnapRef (PSNR 35.1 dB). Details in [docs/benchmarks.md](docs/benchmarks.md).
 - The pixels are exactly as sd-cli wrote them; only the generation info embedded in the PNG was removed.
 
+## What this fork adds
+
+| | The original, v1.2 | This fork |
+|---|---|---|
+| Drawing on the command line (`install.sh`, models, the released sd-cli) | yes | the same |
+| [WebUI](#webui) | – | yes |
+| [The fast engine](#the-fast-engine-avx-512), for CPUs with AVX-512 VNNI | – | yes |
+| Converting LoRAs in the ComfyUI format | – | yes |
+
+- Without using what was added, everything works as in the original. `install.sh` is the original's, and fetches the same models and the same sd-cli. An `~/anima/` installed with the original can be used as it is.
+- What was added is mainly in `webui/`, `tools/build_fast.sh` and `patches/fast_*.patch`. It was not made by the author of the original, so please do not ask there about it.
+- The measurements on Muse and WSL2 in this document are the original's.
+
 ## Installation
 
-For Linux x86_64. Requires `curl`, `sha256sum`, and either `unzip` or `python3` to extract the zip.
+For Linux x86_64. Requires `curl`, `sha256sum`, and either `unzip` or `python3` to extract the zip. The released sd-cli runs with glibc 2.38 or later (Ubuntu 24.04, Debian 13 and others); it does not start on Ubuntu 22.04 or Debian 12 (the same as with the original).
 
 ```sh
-git clone --depth 1 https://github.com/sepiablue-ai/anima-cpu ~/anima-cpu
+git clone --depth 1 https://github.com/robustonian/anima-cpu ~/anima-cpu
 bash ~/anima-cpu/install.sh
 ```
+
+- If the original is already cloned in `~/anima-cpu`, clone this one into another folder (`~/anima/`, where the models are, can be shared).
 
 - Puts sd-cli (in `bin-lowmem/`) and the models in `~/anima/` (change with the `ANIMA_HOME` environment variable). About 2 GB in total. An earlier `bin/`, `bin-snapref/` and `anima-q3.gguf` are left alone.
 - Files in the repository's `assets/` are used instead of being downloaded (with the same SHA256 check).
@@ -121,13 +138,21 @@ The browser opens `http://127.0.0.1:7860/`. It runs on Python's standard library
 
 How to use it, and measurements: [docs/webui.en.md](docs/webui.en.md).
 
+### From other devices
+
+```sh
+bash ~/anima-cpu/webui.sh --lan
+```
+
+Open the address with a key that is printed at the start (`http://…:7860/?token=…`) once on a computer or phone in the same network; from then on it opens without `?token=…`, too. The computer that runs the WebUI does the drawing, so nothing has to be installed on the device. Without `--lan`, only that computer can open the page. More: [docs/webui.en.md](docs/webui.en.md#from-other-devices).
+
 ## The fast engine (AVX-512)
 
 ```sh
 bash ~/anima-cpu/tools/build_fast.sh
 ```
 
-For CPUs with AVX-512 VNNI (AMD Zen 4 / Zen 5, Intel Ice Lake, Cascade Lake and later server CPUs, among others). The images are **the same as those of the released sd-cli, to the last pixel**, in about half the time.
+For CPUs with AVX-512 VNNI (AMD Zen 4 / Zen 5, Intel Ice Lake, Cascade Lake and later server CPUs, among others). The images are **the same as those of the released sd-cli, to the last pixel**. They take about half the time on CPUs that also have AVX-512 BF16 (Zen 4 / Zen 5, Cooper Lake and others), and about 70 % of it on those without it (Ice Lake, Cascade Lake and others).
 
 AMD Ryzen AI Max+ 395 (16 cores, set to 54 W), 2026-12-29. `sd-cli` from start to saved file, the two in turn, 3 runs each after a rest of 8 s, medians:
 
@@ -141,9 +166,29 @@ AMD Ryzen AI Max+ 395 (16 cores, set to 54 W), 2026-12-29. `sd-cli` from start t
 | Peak anonymous memory (512×512 / 832×1216 / SnapRef) | 219 / 518 / 725 MB | 172 / 495 / 194 MB | |
 
 - The WebUI uses it by itself (Settings → Engine → Drawing engine switches back to the released one). On the command line, use `bin-fast/sd-cli` in place of `bin-lowmem/sd-cli`; the options are the same.
-- It is built once, in 2 to 15 minutes (2 min 40 s on the CPU above). Needs `git`, `cmake`, `g++` and about 1 GB of disk (`~/.cache/anima-cpu/fast`, which can be deleted afterwards). The source comes from fixed commits on GitHub. No sudo. On a CPU without the instructions it says so and installs nothing.
+- It is built once, in 2 to 15 minutes (2 min 40 s on the CPU above). Needs `git`, `cmake`, `g++`, 3.5 GB of free memory and about 1 GB of disk (`~/.cache/anima-cpu/fast`, which can be deleted afterwards). The source comes from fixed commits on GitHub. No sudo. On a CPU without the instructions it says so and installs nothing.
 - At the end it draws the same image with both engines, compares them and tells you the result. `bin-lowmem/` is left alone; to remove the fast engine, delete `~/anima/bin-fast`.
-- Checked: every pixel is the same in 55 combinations of size, steps, CFG, LoRAs, init images, SnapRef and other options (GCC 13.3). The speed was measured on the CPU above only; it has not been tried on Muse. How it works and how it was measured: [docs/benchmarks.md](docs/benchmarks.md#the-fast-engine-bin-fast-2026-12-29).
+- Checked: every pixel is the same in 55 combinations of size, steps, CFG, LoRAs, init images, SnapRef and other options. How it works and how it was measured: [docs/benchmarks.md](docs/benchmarks.md#the-fast-engine-bin-fast-2026-12-29).
+
+### Can it stop anima-cpu from working on another machine?
+
+No. The fast engine is **added** to the released one and does not replace it. Unless you run `build_fast.sh`, images are drawn by the released sd-cli, the same as in the original.
+
+- **CPUs without AVX-512 VNNI:** `build_fast.sh` stops without installing anything, and the released engine goes on working.
+- **`~/anima/` copied to another machine:** the WebUI checks that the CPU has what the fast engine needs and that it starts, and otherwise draws with the released one by itself. On the command line, `bin-fast/sd-cli` ends with `failed to initialize backend` on a CPU without the instructions: use `bin-lowmem/sd-cli`, or run `build_fast.sh` on that machine.
+- **Little memory:** drawing takes about as much as with the released engine. Only building needs 3.5 GB of free memory, which Muse's VM (about 1.1 GB) does not have.
+- **If the build fails:** nothing changes, and the released engine goes on working.
+
+Checked on 2026-12-29:
+
+| Where | Result |
+|---|---|
+| CPUs with AVX-512 VNNI: Zen 4, Cooper Lake, Ice Lake, Cascade Lake | builds there, and every pixel is the same as with the released engine |
+| A CPU without AVX-512: Zen 3 | the build stops without installing anything, and the WebUI draws with the released engine |
+| GCC 11 to 15 (Ubuntu 22.04 / 24.04, Debian 12 / 13, Fedora 43) | builds with each, and every pixel is the same in six kinds of images, LoRA and SnapRef among them |
+| Busy computers, containers limited to a few cores, VMs on a busy host | still faster than the released engine (50 to 70 % of its time) |
+
+The kinds of CPUs are virtual machines on a Ryzen AI Max+ 395. Other CPUs themselves, and Muse, have not been tried yet.
 
 ## Generating (command line)
 
@@ -197,7 +242,7 @@ Anima is under the CircleStone Labs Non-Commercial License. The model and its de
 ### Unreleased
 
 - Added a WebUI (`webui.sh`, [docs/webui.en.md](docs/webui.en.md))
-- Added the fast engine (`tools/build_fast.sh`): on CPUs with AVX-512 VNNI the same images, to the last pixel, in about half the time
+- Added the fast engine (`tools/build_fast.sh`): on CPUs with AVX-512 VNNI the same images, to the last pixel, in less time (about half on a Ryzen AI Max+ 395)
 - `tools/convert_lora.py` also reads LoRAs in the ComfyUI format. With `--auto` it converts only when needed and finds a file converted earlier by itself. It needs less memory (142 → 17 MB for a 132 MB LoRA)
 
 ### v1.2 (2026-12-27)
