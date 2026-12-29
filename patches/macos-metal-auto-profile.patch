@@ -1,0 +1,28 @@
+--- a/src/ggml-metal/ggml-metal-device.cpp
++++ b/src/ggml-metal/ggml-metal-device.cpp
+@@ -991,7 +991,10 @@
+     const auto * props = ggml_metal_device_get_props(ggml_metal_library_get_device(lib));
+     const char * wide_env = std::getenv("ANIMA_METAL_WIDE_MM");
+     const char * tail_env = std::getenv("ANIMA_METAL_WIDE_MM_TAIL");
+-    const bool wide_tail = tail_env && std::strcmp(tail_env, "1") == 0;
++    // Auto is deliberately limited to the larger, measured activation
++    // lengths. Explicit 1 preserves the previous opt-in behavior.
++    const bool wide_tail = tail_env && (std::strcmp(tail_env, "1") == 0 ||
++        (std::strcmp(tail_env, "auto") == 0 && op->ne[1] >= 3952));
+     // Explicit opt-in; keep checking the setting so the same process can A/B test.
+     // A18 Pro is the validated device; other pre-tensor Apple GPUs are experimental.
+     const bool wide = !has_tensor && props->has_simdgroup_mm && props->max_theadgroup_memory_size >= 8192 &&
+--- a/src/ggml-metal/ggml-metal-ops.cpp
++++ b/src/ggml-metal/ggml-metal-ops.cpp
+@@ -3937,7 +3937,10 @@
+     } else if (!use_sparse && !ggml_metal_op_flash_attn_ext_use_vec(op)) {
+         // half8x8 kernel
+         const char * q16_env = std::getenv("ANIMA_METAL_FA_Q16");
+-        const bool q16 = q16_env && std::strcmp(q16_env, "1") == 0 &&
++        // For smaller attention shapes the end-to-end gain was not
++        // repeatable; auto avoids changing those kernels.
++        const bool q16 = q16_env && (std::strcmp(q16_env, "1") == 0 ||
++            (std::strcmp(q16_env, "auto") == 0 && ne01 >= 3952)) &&
+             ne00 == 128 && ne20 == 128 && ne01 >= 512 && ne03 == 1 &&
+             ne02 == ne12 && ne02 == ne22 && props_dev->max_theadgroup_memory_size >= 16*(128+2*128+4*OP_FLASH_ATTN_EXT_NCPSG)*sizeof(ggml_fp16_t) &&
+             op->src[1]->type == GGML_TYPE_F16 && ggml_is_contiguous(op->src[0]) &&

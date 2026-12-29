@@ -61,7 +61,8 @@ Result run(ggml_backend_t backend, ggml_type type, int K, int M, int N, int batc
 }
 int main(int argc, char **argv){
  const bool tail=argc==2 && std::strcmp(argv[1],"--tail")==0;
- if(tail) setenv("ANIMA_METAL_WIDE_MM_TAIL","1",1); else unsetenv("ANIMA_METAL_WIDE_MM_TAIL");
+ const bool automatic=argc==3 && std::strcmp(argv[1],"--auto")==0;
+ if(tail || automatic) setenv("ANIMA_METAL_WIDE_MM_TAIL",automatic?"auto":"1",1); else unsetenv("ANIMA_METAL_WIDE_MM_TAIL");
  auto backend=ggml_backend_metal_init();if(!backend)return 2;
  std::mt19937 rng(12345);std::normal_distribution<float> norm(0,0.1f);
  std::vector<std::vector<int>> cases{
@@ -71,6 +72,10 @@ int main(int argc, char **argv){
     {GGML_TYPE_Q4_K,1024,2048,544,1,0},{GGML_TYPE_Q4_K,1024,2048,511,1,0},
     {GGML_TYPE_Q4_K,1024,2048,512,2,0},{GGML_TYPE_Q4_K,1024,2048,512,1,1}
  };
+ if(automatic) {
+   const int n=atoi(argv[2]);
+   cases={{GGML_TYPE_Q4_K,2048,2048,n,1,0},{GGML_TYPE_Q6_K,2048,2048,n,1,0}};
+ }
  if(tail) {
    for(int n:{513,519,520,543,544,545,575,988,3952,8892}) {
      cases.push_back({GGML_TYPE_Q4_K,2048,2048,n,1,0});
@@ -91,7 +96,7 @@ int main(int argc, char **argv){
     auto c=run(backend,type,K,M,N,batch,misaligned,false,w,input);
     if(std::memcmp(a.out.data(),b.out.data(),a.out.size()*sizeof(float)) ||
        std::memcmp(a.out.data(),c.out.data(),a.out.size()*sizeof(float))) throw std::runtime_error("output mismatch");
-    bool eligible=(N%64==0 || tail) && N>=512 && M%64==0 && batch==1 && !misaligned;
+    bool eligible=(N%64==0 || tail || (automatic && N>=3952)) && N>=512 && M%64==0 && batch==1 && !misaligned;
     // Compare selected tails against the original full-tile kernel by
     // padding extra activation rows with copies of the last valid row.
     if(tail && eligible && N%64!=0 && (N==513 || N==544 || N==545 || N==8892)) {

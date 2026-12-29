@@ -34,8 +34,9 @@ int main(int argc,char**argv){
  for(auto &z:a)z=ggml_fp32_to_fp16(random(-10,10));ggml_backend_tensor_set(v,a.data(),0,ggml_nbytes(v));
  a.clear();a.shrink_to_fit();
  if(masked){std::vector<ggml_fp16_t> m(size_t(k)*n);for(size_t i=0;i<m.size();i++)m[i]=ggml_fp32_to_fp16(i%7==0?-8.f:0.f);ggml_backend_tensor_set(mask,m.data(),0,ggml_nbytes(mask));}
+ const char* candidate=argc>10?argv[10]:"1";
  auto compute=[&](int mode){
-  if(mode)setenv("ANIMA_METAL_FA_Q16","1",1);else unsetenv("ANIMA_METAL_FA_Q16");
+  if(mode)setenv("ANIMA_METAL_FA_Q16",candidate,1);else unsetenv("ANIMA_METAL_FA_Q16");
   auto start=std::chrono::steady_clock::now();
   if(ggml_backend_graph_compute(b,g)!=GGML_STATUS_SUCCESS)throw std::runtime_error("compute");
   ggml_backend_synchronize(b);
