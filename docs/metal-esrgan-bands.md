@@ -108,4 +108,38 @@ ANIMA_METAL_ESRGAN_BAND_MB=128 ~/anima/bin-lowmem/sd-cli -M upscale \
   --backend MTL0 --upscale-tile-size 192 -t 2 -o upscaled.png
 ```
 
-No WebUI model-backed upscaling control is added by this patch.
+The original CLI-only patch did not change the WebUI.
+
+## WebUI integration (Apple Silicon)
+
+With a Mac build containing the banded ESRGAN patch, place a trusted local
+copy of the exact anime x4 model in:
+
+```text
+ANIMA_HOME/upscalers/RealESRGAN_x4plus_anime_6B.pth
+```
+
+Reload the WebUI. The image detail panel and the picture menu show
+**RealESRGAN 4× upscale · PNG** when the model is present and the image size
+is eligible. This is a separate non-diffusion job, not the existing 1.5×
+redraw, which remains unchanged. Input is PNG only, up to 1,011,712 pixels
+(832×1216 or equivalent) and a longest side of 1216, with a 32 MiB file
+limit. Output is always a new lossless PNG; the source stays intact.
+The conservative 128-pixel outer tile and 128 MiB band budget are fixed
+for the first Mac integration. The normal generation engine is released
+before the job and the queue waits for the large thumbnail before
+starting another generation. The queue's usual cancel and stop actions
+apply. No model is installed or downloaded by the WebUI.
+
+A real isolated WebUI HTTP request on the A18 Pro / 8 GiB Mac processed a
+synthetic 832×1216 PNG into 3328×4864 in **52.59 s** through queue completion
+(including saving and thumbnail generation). An ordinary tile-128 CLI run
+on the same source took 53.42 s wall time. After removing metadata, the
+entire PNG was byte-identical (SHA-256
+`753ffa03940b677be15c7d116683a9fded6b663771bf5c613d62a517cea18d4c`).
+These are different end-to-end routes, so they do not establish a speed
+ranking. The previous same-CLI comparison above established the workspace
+reduction at tile 128 (416.00→176.62 MiB); WebUI process/whole-system peak
+memory is not inferred from that engine workspace.
+The source used here is an anonymous RGB pattern:
+`((x*3+y)%256, (y*3+x)%256, (x+y)%256)`.

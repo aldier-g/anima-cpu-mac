@@ -17,6 +17,7 @@ export async function detailsOf(uid) {
 
 // the settings of a picture in the form's own words, also for pictures that sd-cli or other tools made
 export async function settingsOf(p) {
+  if (p.kind === 'upscale') throw new Error(t('拡大画像には生成設定がありません。元の画像を選んでください'));
   const { params, negative } = await detailsOf(p.uid);
   const known = server.peek().fields;
   const out = { prompt: params.template || p.prompt, width: p.w, height: p.h, loras: [] };
@@ -60,8 +61,15 @@ export async function redraw(p, { strength, scale = 1, steps, done }) {
   } catch (e) { failed(e); }
 }
 export const upscaled = (p) => [Math.min(2048, Math.round(p.w * 1.5 / 32) * 32), Math.min(2048, Math.round(p.h * 1.5 / 32) * 32)];
-export const canUpscale = (p) => { const [w, h] = upscaled(p); return w * h <= 4200000 && w > p.w; };
+export const canUpscale = (p) => { const [w, h] = upscaled(p); return p.kind !== 'upscale' && w * h <= 4200000 && w > p.w; };
 export const upscale = (p) => redraw(p, { strength: 0.35, scale: 1.5, steps: 2, done: t('1.5倍の大きさで描き込みます') });
+export const canEsrgan = (p) => server.peek()?.esrgan && p.png && p.bytes <= 32 * 1024 * 1024 && !p.trashed && p.w > 0 && p.h > 0 && Math.max(p.w, p.h) <= 1216 && p.w * p.h <= 832 * 1216;
+export async function esrgan(p) {
+  try {
+    await api('/api/upscale', { uid: p.uid });
+    toast(t('RealESRGAN 4倍拡大を待ち列に追加しました'));
+  } catch (e) { failed(e); }
+}
 export const vary = (p) => redraw(p, { strength: 0.6, steps: 4, done: t('この絵を少し変えて描きます') });
 
 export async function copyText(text, note) {
@@ -112,11 +120,12 @@ export function pictureMenu(anchor, p, { after, pick } = {}) {
   }
   return menu(anchor, [
     pick ? { icon: 'check', text: t('選ぶ'), act: pick } : null,
-    { icon: 'sliders', text: t('この設定を読み込む'), key: 'R', act: act(() => reuse(p)) },
-    { icon: 'dice', text: t('同じ設定でもう1枚'), key: 'G', act: act(() => again(p)) },
-    { icon: 'wand', text: t('少し変えて描く'), act: act(() => vary(p)) },
+    p.kind !== 'upscale' ? { icon: 'sliders', text: t('この設定を読み込む'), key: 'R', act: act(() => reuse(p)) } : null,
+    p.kind !== 'upscale' ? { icon: 'dice', text: t('同じ設定でもう1枚'), key: 'G', act: act(() => again(p)) } : null,
+    p.kind !== 'upscale' ? { icon: 'wand', text: t('少し変えて描く'), act: act(() => vary(p)) } : null,
     isTable(p) ? { icon: 'table', text: t('比較表で見る'), act: () => openTable(p.batch) } : null,
     canUpscale(p) ? { icon: 'upscale', text: t('高精細化({x})', { x: upscaled(p).join('×') }), act: act(() => upscale(p)) } : null,
+    canEsrgan(p) ? { icon: 'upscale', text: t('RealESRGAN 4倍拡大・PNG ({x})', { x: [p.w * 4, p.h * 4].join('×') }), act: act(() => esrgan(p)) } : null,
     '-',
     server.peek().snapref ? { icon: 'person', text: t('この子を別の場面で描く'), act: act(() => usePicture(p, 'ref')) } : null,
     { icon: 'pencil', text: t('下絵にする・一部を直す'), act: act(() => usePicture(p, 'init')) },

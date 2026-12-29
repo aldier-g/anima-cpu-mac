@@ -145,6 +145,54 @@ def png_with_text(png: bytes, text: dict[str, str]) -> bytes:
     return b"".join(out)
 
 
+def copy_png_with_text(source, target, text: dict[str, str], size: tuple[int, int]) -> None:
+    """Stream a complete PNG while removing old metadata; never decode pixels.
+
+    Check chunk lengths/CRCs and IEND before a caller publishes the result.
+    Large IDAT chunks are copied in bounded blocks instead of duplicated.
+    """
+    with open(source, "rb") as src, open(target, "wb") as dst:
+        if src.read(8) != PNG:
+            raise ValueError("not a PNG")
+        dst.write(PNG)
+        first, image = True, False
+        while True:
+            head = src.read(8)
+            if len(head) != 8:
+                raise ValueError("truncated PNG")
+            length, kind = struct.unpack(">I4s", head)
+            if first and (kind != b"IHDR" or length != 13):
+                raise ValueError("missing PNG header")
+            keep = kind not in (b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"tIME")
+            if keep:
+                dst.write(head)
+            checksum, remaining = zlib.crc32(kind), length
+            while remaining:
+                data = src.read(min(remaining, 1 << 20))
+                if not data:
+                    raise ValueError("truncated PNG")
+                if first and struct.unpack(">II", data[:8]) != size:
+                    raise ValueError("unexpected PNG size")
+                checksum = zlib.crc32(data, checksum)
+                if keep:
+                    dst.write(data)
+                remaining -= len(data)
+            crc = src.read(4)
+            if len(crc) != 4 or struct.unpack(">I", crc)[0] != checksum:
+                raise ValueError("invalid PNG checksum")
+            if keep:
+                dst.write(crc)
+            if first:
+                for key, value in text.items():
+                    dst.write(_chunk(b"iTXt", key.encode("latin-1") + b"\0\0\0\0\0" + value.encode()))
+            first = False
+            image = image or kind == b"IDAT"
+            if kind == b"IEND":
+                if length or not image or src.read(1):
+                    raise ValueError("invalid PNG ending")
+                return
+
+
 def average_color(png: bytes) -> str:
     """The colour of a 1x1 PNG, as six hex digits."""
     data = b""

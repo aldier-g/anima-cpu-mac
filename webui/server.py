@@ -36,7 +36,7 @@ from app import config as cfg
 from app import meta
 from app.engine import Engine
 from app.httpd import HTTPError, Request, Response, Server, event_stream, file_reply, log, reply
-from app.jobs import FIELDS, Queue, normalize
+from app.jobs import esrgan_available, FIELDS, Queue, normalize
 from app.library import Library
 from app.loras import Loras
 from app.monitor import Monitor
@@ -127,7 +127,7 @@ class App:
     def state(self) -> dict:
         c = self.config
         return {"version": self.version, "missing": c.missing(), "models": c.models(), "settings": c.values,
-                "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(),
+                "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(), "esrgan": esrgan_available(c),
                 "fields": {k: list(v[1:]) for k, v in FIELDS.items()}, "loras": self.loras.list(), "presets": self.presets,
                 "computer": self.monitor.about(), "wildcards": self.wildcards(),
                 "home": str(c.home).replace(str(Path.home()), "~", 1)}
@@ -333,6 +333,14 @@ class App:
             if not isinstance(params, dict) or not (variants is None or isinstance(variants, list) and all(isinstance(v, dict) for v in variants)):
                 raise ValueError("params")
             return reply({"jobs": queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")))})
+
+        @route("POST", "/api/upscale")
+        @checked
+        async def _(req):
+            body = await req.json()
+            if not isinstance(body, dict):
+                raise ValueError("uid")
+            return reply({"jobs": queue.submit_upscale(body.get("uid"))})
 
         @route("POST", "/api/estimate")
         @checked

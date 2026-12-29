@@ -452,6 +452,34 @@ class Http(Folder):
         self.assertLess(seconds[0], seconds[1])
         self.assertEqual((seconds[2:], bad[0]), ([None, None], 400))
 
+    def test_upscale_route(self):
+        from app import jobs
+        app = server.App(self.dir)
+        source = self.dir / "outputs" / "sample.png"
+        source.write_bytes(png(832, 1216))
+        uid = "abc123abc123"
+        app.library.add(uid, source, 832, 1216, {}, 1)
+        rows = app.library.rows()
+        self.assertEqual(rows["rows"][0][rows["columns"].index("png")], 1)
+        app.library.close()
+        def ask(uid):
+            return "POST", "/api/upscale", {"X-Anima": "1"}, json.dumps({"uid": uid}).encode()
+        self.assertEqual(self.talk(ask(uid))[0][0], 400)
+        (self.dir / "upscalers").mkdir()
+        (self.dir / "upscalers" / jobs.ESRGAN_MODEL).touch()
+        (self.dir / "bin-lowmem").mkdir()
+        (self.dir / "bin-lowmem" / "sd-cli").touch()
+        with patch.object(jobs, "APPLE_SILICON", True):
+            self.assertEqual([x[0] for x in self.talk(ask(uid), ask("../outside"), ask("000000000000"))],
+                             [200, 400, 400])
+            source.write_bytes(png(1217, 32))
+            self.assertEqual(self.talk(ask(uid))[0][0], 400)
+
+    def test_upscale_authentication(self):
+        body = json.dumps({"uid": "abc123abc123"}).encode()
+        result = self.talk(("POST", "/api/upscale", {"Host": "192.168.0.9:7860", "X-Anima": "1"}, body), token="secret")
+        self.assertEqual(result[0][0], 403)
+
     def test_token(self):
         ok, cookie, wrong, none = self.talk(
             ("GET", "/?token=s3cret", {"Host": "192.168.0.9:7860"}, None), ("GET", "/api/loras", {"Host": "192.168.0.9:7860", "Cookie": "anima=s3cret"}, None),
@@ -470,6 +498,96 @@ class Http(Folder):
         name = json.loads(named[2])["name"]
         self.assertRegex(name, r"^[0-9a-f]{12}\.png$")
         self.assertEqual((self.dir / "refs" / name).read_bytes(), png())
+
+
+class Upscale(Folder):
+    def prepare(self):
+        from app import jobs
+        app = server.App(self.dir)
+        source = self.dir / "outputs" / "source.png"
+        source.write_bytes(png(32, 48))
+        uid = "abc123abc123"
+        app.library.add(uid, source, 32, 48, {}, 1)
+        model = self.dir / "upscalers" / jobs.ESRGAN_MODEL
+        model.parent.mkdir()
+        model.touch()
+        cli = self.dir / "bin-lowmem" / "sd-cli"
+        cli.parent.mkdir()
+        return app, source, uid, cli
+
+    def test_saved_as_separate_png(self):
+        from app import jobs
+        async def run():
+            app, source, uid, cli = self.prepare()
+            cli.write_text(f"#!{sys.executable}\nimport sys, pathlib, base64\npathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(base64.b64decode({base64.b64encode(png(128,192)).decode()!r}))\n")
+            cli.chmod(0o700)
+            async def thumb(*_):
+                pass
+            app.thumbs.get = thumb
+            app.config.values["nice"] = 0
+            app.config.values["format"] = "jpeg"
+            try:
+                before = source.read_bytes()
+                app.queue.submit_upscale(uid)
+                job = app.queue.waiting.pop()
+                self.assertIsNone(app.queue.estimate([job.params])[0])
+                await app.queue._upscale(job)
+                self.assertEqual(source.read_bytes(), before)
+                files = list(app.config.outputs.rglob("upscale-*.png"))
+                self.assertEqual(len(files), 1)
+                info = meta.read(files[0])
+                self.assertEqual((info["w"], info["h"]), (128,192))
+                self.assertEqual(json.loads(info["text"][meta.OWN])["source_uid"], uid)
+            finally:
+                await app.engine.close()
+                app.library.close()
+        with patch.object(jobs, "APPLE_SILICON", True):
+            asyncio.run(run())
+
+    def test_streamed_output_strips_metadata_and_rejects_invalid_png(self):
+        source = self.dir / "source.png"
+        target = self.dir / "target.png"
+        image = png(128, 192, text={"dgl": "/local/private/path"})
+        source.write_bytes(image)
+        meta.copy_png_with_text(source, target, {}, (128, 192))
+        self.assertEqual(target.read_bytes(), meta.png_with_text(image, {}))
+        for broken in (image[:-12], image[:-1], image[:-13] + b"X" + image[-12:]):
+            source.write_bytes(broken)
+            with self.assertRaises(ValueError):
+                meta.copy_png_with_text(source, target, {}, (128, 192))
+        source.write_bytes(image)
+        with self.assertRaises(ValueError):
+            meta.copy_png_with_text(source, target, {}, (128, 193))
+
+    def test_cancel_reaps_guard_and_publishes_nothing(self):
+        from app import jobs
+        async def run():
+            app, source, uid, cli = self.prepare()
+            marker = self.dir / "pid"
+            cli.write_text(f"#!{sys.executable}\nimport os, pathlib, signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\npathlib.Path({str(marker)!r}).write_text(str(os.getpid()))\ntime.sleep(60)\n")
+            cli.chmod(0o700)
+            app.config.values["nice"] = 0
+            try:
+                app.queue.submit_upscale(uid)
+                job = app.queue.waiting.pop()
+                task = asyncio.create_task(app.queue._upscale(job))
+                for _ in range(100):
+                    if marker.exists():
+                        break
+                    await asyncio.sleep(.02)
+                self.assertTrue(marker.exists())
+                job.cancel.set()
+                with self.assertRaises(engine.Cancelled):
+                    await asyncio.wait_for(task, 5)
+                self.assertFalse(list(app.config.outputs.rglob("upscale-*.png")))
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(int(marker.read_text()), 0)
+                self.assertFalse(list(app.config.data.glob("anima-upscale-*")))
+            finally:
+                await app.engine.close()
+                app.library.close()
+        with patch.object(jobs, "APPLE_SILICON", True):
+            asyncio.run(run())
 
 
 class Drawing(Folder):

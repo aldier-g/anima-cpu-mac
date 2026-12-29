@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 # what the browser gets of every picture, in this order (texts that repeat are sent once, as a number)
 COLUMNS = ("uid", "created", "w", "h", "bytes", "prompt", "seed", "steps", "cfg", "sampler", "scheduler", "model",
-           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "albums")
+           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "png", "albums")
 _SHARED = {"prompt", "sampler", "scheduler", "model", "batch", "loras"}
 
 
@@ -234,7 +234,7 @@ class Library:
                 albums.setdefault(i, []).append(a)
             shared: dict[str, dict] = {k: {} for k in _SHARED}
             out = []
-            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-1])} FROM images WHERE rev>? ORDER BY created DESC, id DESC",
+            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-2])},lower(substr(path,-4))='.png' AS png FROM images WHERE rev>? ORDER BY created DESC, id DESC",
                                      (since,)):
                 row = []
                 for name in COLUMNS[:-1]:

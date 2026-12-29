@@ -1,5 +1,7 @@
 // English texts, by their Japanese original. Loaded only when the page is shown in English.
 export default {
+  '拡大画像には生成設定がありません。元の画像を選んでください': 'Upscaled pictures have no generation settings. Choose the source image.', '4倍拡大・PNG': '4× upscale · PNG',
+  'RealESRGAN 4倍拡大・PNG ({x})': 'RealESRGAN 4× upscale · PNG ({x})', 'RealESRGAN 4倍拡大を待ち列に追加しました': 'Queued RealESRGAN 4× upscale', '4倍拡大しています': 'Upscaling 4×',
   'Mac では軽い変換を Metal で行います。高画質は CPU を使い、時間とメモリの負担が大きくなります。8 GB の Mac では軽い変換を推奨します': 'On Mac, the tiny decoder uses Metal. The full decoder uses CPU and requires more time and memory. The tiny decoder is recommended on 8 GB Macs.',
   '検証済みの軽い Metal 変換は画質維持のため自動分割しません。ほかの変換はメモリが足りないときに自動で分割します': 'Validated tiny Metal conversion is not automatically tiled to preserve image quality. Other paths tile automatically when memory is short.',
   '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)': 'The full decoder gives slightly cleaner lines, but at 832×1216 uses about 8.5 GB and takes longer (about 13 seconds more on Ryzen AI Max+ 395).',
