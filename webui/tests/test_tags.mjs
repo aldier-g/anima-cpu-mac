@@ -84,3 +84,23 @@ test('the last set goes completely, other words stay as they were written', () =
   assert.equal(after('(smile:1.2)', HOODIE, STROLL, HOODIE, STROLL), '(smile:1.2)');
   assert.equal(after('', HOODIE, HOODIE), '');
 });
+
+test('a word written by hand before its set stays when the set goes', () => {
+  for (const mine of ['jeans', '(jeans:1.3)', 'smile, (jeans:1.3), night']) {
+    assert.equal(after(mine, HOODIE), `${mine}, hoodie, sneakers`);
+    assert.equal(after(mine, HOODIE, HOODIE), mine);
+  }
+});
+
+test('also after a moment, and when two sets share it', async () => {
+  const prompt = signal('(jeans:1.3)');
+  for (const set of [HOODIE, STROLL, HOODIE, STROLL]) {
+    toggleTag(prompt, set);
+    await settled();
+  }
+  assert.equal(prompt.peek(), '(jeans:1.3)');
+});
+
+test('a set written by hand as a whole can still be taken out', () => {
+  assert.equal(after(`smile, ${HOODIE}`, HOODIE), 'smile');
+});

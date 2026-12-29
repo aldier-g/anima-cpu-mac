@@ -186,8 +186,8 @@ function word(raw) {
 export const words = (text) => pieces(text).flat().map(word).filter(Boolean);
 export const hasTag = (list, tag) => words(tag).every((part) => list.includes(part));
 
-// The signature hairstyles that a set, not the user, put into a prompt. One that was edited, weighted,
-// repeated or taken out since belongs to the user from then on, also when it is written again.
+// The words that a set, not the user, put into a prompt. One that was edited, weighted, repeated
+// or taken out since belongs to the user from then on, also when it is written again.
 const SIGNATURE = ['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair'];
 const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
 const bySets = new WeakMap();              // the signal of a prompt: a Set of words
@@ -197,13 +197,12 @@ function forget(value) {
   return mine || new Set();
 }
 function remember(value, added) {
-  const hair = added.filter((w) => SIGNATURE.includes(w));
-  if (!hair.length) return;
+  if (!added.length) return;
   if (!bySets.has(value)) {
     bySets.set(value, new Set());
     effect(() => { value.v; forget(value); });
   }
-  for (const w of hair) bySets.get(value).add(w);
+  for (const w of added) bySets.get(value).add(w);
 }
 
 export function toggleTag(value, tag) {
@@ -211,11 +210,12 @@ export function toggleTag(value, tag) {
   const list = words(text);
   const parts = new Set(words(tag));
   if (!parts.size) return;
+  const mine = forget(value);
   const missing = [...parts].filter((part) => !list.includes(part));
   if (missing.length) {
     // A chosen hairstyle replaces the signature hairstyle of a set, never one the user wrote.
     let base = text.replace(/[\s,]+$/, '');
-    if (parts.size === 1 && HAIR.test(missing[0])) base = without(base, forget(value)).replace(/[\s,]+$/, '');
+    if (parts.size === 1 && HAIR.test(missing[0])) base = without(base, new Set(SIGNATURE.filter((w) => mine.has(w)))).replace(/[\s,]+$/, '');
     value.v = [base, ...missing].filter(Boolean).join(', ');
     if (parts.size > 1) remember(value, missing);
     return;
@@ -230,6 +230,10 @@ export function toggleTag(value, tag) {
         for (const part of other) parts.delete(part);
       }
     }
+    // Only what sets added goes, the user's own words stay. Where no set added any of it
+    // (all written by hand, or the page was loaded anew) the whole set goes.
+    const added = [...parts].filter((part) => mine.has(part));
+    if (added.length) { value.v = without(text, new Set(added)); return; }
   }
   value.v = without(text, parts);
 }
