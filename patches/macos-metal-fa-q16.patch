@@ -1,0 +1,180 @@
+--- a/src/ggml-metal/kernels/fa_common.metal
++++ b/src/ggml-metal/kernels/fa_common.metal
+@@ -84,6 +84,7 @@
+     constexpr short PV   = PAD2(DV, 64);
+     constexpr short PV4  = PV/4;
+     constexpr short PV8  = PV/8;
++    static_assert(Q != 16 || (DK == 128 && DV == 128 && (NSG == 4 || NSG == 8) && (PV8/NSG)%2 == 0), "q16 specialization requires 128-wide heads and even output tiles");
+   //constexpr short PV16 = PV/16;
+ 
+     constexpr short NW  = N_SIMDWIDTH;
+@@ -299,6 +300,33 @@
+ 
+                 constexpr short NC = (C/8)/NSG;
+ 
++                if constexpr (Q == 16) {
++                    FOR_UNROLL (short cc = 0; cc < NC; ++cc) {
++                        qk8x8_t mqk[2] = {
++                            make_filled_simdgroup_matrix<qk_t, 8>((qk_t) 0.0f),
++                            make_filled_simdgroup_matrix<qk_t, 8>((qk_t) 0.0f),
++                        };
++                        #pragma unroll (MIN(DK8/2, 4*NSG))
++                        for (short i = 0; i < DK8/2; ++i) {
++                            k8x8_t mk[2];
++                            simdgroup_barrier(mem_flags::mem_none);
++                            simdgroup_load(mk[0], pk + 16*i, NS10, 0, true);
++                            simdgroup_load(mk[1], pk + 16*i + 8, NS10, 0, true);
++                            FOR_UNROLL (short rb = 0; rb < 2; ++rb) {
++                                q8x8_t mq[2];
++                                simdgroup_load(mq[0], pq + rb*8*DK + 16*i, DK);
++                                simdgroup_load(mq[1], pq + rb*8*DK + 16*i + 8, DK);
++                                simdgroup_barrier(mem_flags::mem_none);
++                                simdgroup_multiply_accumulate(mqk[rb], mq[0], mk[0], mqk[rb]);
++                                simdgroup_multiply_accumulate(mqk[rb], mq[1], mk[1], mqk[rb]);
++                            }
++                        }
++                        simdgroup_store(mqk[0], ps, SH, 0, false);
++                        simdgroup_store(mqk[1], ps + 8*SH, SH, 0, false);
++                        pk += 8*(NSG*NS10);
++                        ps += 8*NSG;
++                    }
++                } else {
+                 FOR_UNROLL (short cc = 0; cc < NC; ++cc) {
+                     qk8x8_t mqk = make_filled_simdgroup_matrix<qk_t, 8>((qk_t) 0.0f);
+ 
+@@ -342,6 +370,7 @@
+ 
+                     pk += 8*(NSG*NS10);
+                     ps += 8*(NSG);
++                }
+                 }
+             } else {
+                 // TODO: this is the quantized K cache branch - not optimized yet
+@@ -463,6 +492,46 @@
+ 
+                     constexpr short NO = PV8/NSG;
+ 
++                    if constexpr (Q == 16) {
++                        o8x8_t lo[2][NO];
++                        FOR_UNROLL (short rb = 0; rb < 2; ++rb) {
++                            auto sot = so + rb*8*PV + 8*sgitg;
++                            FOR_UNROLL (short ii = 0; ii < NO; ++ii) {
++                                simdgroup_load(lo[rb][ii], sot, PV, 0, false);
++                                sot += 8*NSG;
++                            }
++                        }
++                        device const v_t * pv = (device const v_t *) (v + ic*args.nb21) + 8*sgitg;
++                        constexpr short NC = (C/8)/2;
++                        FOR_UNROLL (short cc = 0; cc < NC; ++cc) {
++                            s8x8_t vs[2][2];
++                            FOR_UNROLL (short rb = 0; rb < 2; ++rb) {
++                                simdgroup_load(vs[rb][0], ss + rb*8*SH + 16*cc, SH, 0, false);
++                                simdgroup_load(vs[rb][1], ss + rb*8*SH + 16*cc + 8, SH, 0, false);
++                            }
++                            FOR_UNROLL (short ii = 0; ii < NO/2; ++ii) {
++                                v8x8_t mv[4];
++                                simdgroup_load(mv[0], pv + 16*ii*NSG, NS20, 0, false);
++                                simdgroup_load(mv[1], pv + 16*ii*NSG + 8*NSG, NS20, 0, false);
++                                simdgroup_load(mv[2], pv + 16*ii*NSG + 8*NS20, NS20, 0, false);
++                                simdgroup_load(mv[3], pv + 16*ii*NSG + 8*NSG + 8*NS20, NS20, 0, false);
++                                FOR_UNROLL (short rb = 0; rb < 2; ++rb) {
++                                    simdgroup_multiply_accumulate(lo[rb][2*ii], vs[rb][0], mv[0], lo[rb][2*ii]);
++                                    simdgroup_multiply_accumulate(lo[rb][2*ii+1], vs[rb][0], mv[1], lo[rb][2*ii+1]);
++                                    simdgroup_multiply_accumulate(lo[rb][2*ii], vs[rb][1], mv[2], lo[rb][2*ii]);
++                                    simdgroup_multiply_accumulate(lo[rb][2*ii+1], vs[rb][1], mv[3], lo[rb][2*ii+1]);
++                                }
++                            }
++                            pv += 16*NS20;
++                        }
++                        FOR_UNROLL (short rb = 0; rb < 2; ++rb) {
++                            auto sot = so + rb*8*PV + 8*sgitg;
++                            FOR_UNROLL (short ii = 0; ii < NO; ++ii) {
++                                simdgroup_store(lo[rb][ii], sot, PV, 0, false);
++                                sot += 8*NSG;
++                            }
++                        }
++                    } else {
+                     o8x8_t lo[NO];
+ 
+                     {
+@@ -533,6 +602,7 @@
+ 
+                             sot += 8*NSG;
+                         }
++                    }
+                     }
+                 } else {
+                     // TODO: this is the quantized V cache branch - not optimized yet
+--- a/src/ggml-metal/kernels/fa_f16.metal
++++ b/src/ggml-metal/kernels/fa_f16.metal
+@@ -44,6 +44,7 @@
+ template [[host_name("kernel_flash_attn_ext_f16_dk96_dv64"  )]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  96,  64>;
+ template [[host_name("kernel_flash_attn_ext_f16_dk112_dv112")]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  112, 112>;
+ template [[host_name("kernel_flash_attn_ext_f16_dk128_dv128")]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  128, 128>;
++template [[host_name("kernel_flash_attn_ext_f16_dk128_dv128_q16")]] kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES, half4x4, 1, dequantize_f16, half4x4, 1, dequantize_f16, 128, 128, 16>;
+ template [[host_name("kernel_flash_attn_ext_f16_dk128_dv96" )]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  128, 96>;
+ template [[host_name("kernel_flash_attn_ext_f16_dk192_dv192")]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  192, 192>;
+ template [[host_name("kernel_flash_attn_ext_f16_dk192_dv128")]]  kernel flash_attn_ext_t kernel_flash_attn_ext<FA_TYPES,    half4x4,    1, dequantize_f16,  half4x4,    1, dequantize_f16,  192, 128>;
+--- a/src/ggml-metal/ggml-metal-device.h
++++ b/src/ggml-metal/ggml-metal-device.h
+@@ -217,7 +217,7 @@
+         int32_t nsg,
+         bool    use_kv_f16,
+         int32_t ns10,
+-        int32_t ns20);
++        int32_t ns20, bool q16);
+ 
+ struct ggml_metal_pipeline_with_params ggml_metal_library_get_pipeline_flash_attn_ext_rows(
+         ggml_metal_library_t lib,
+--- a/src/ggml-metal/ggml-metal-device.cpp
++++ b/src/ggml-metal/ggml-metal-device.cpp
+@@ -1958,7 +1958,7 @@
+         int32_t nsg,
+         bool    use_kv_f16,
+         int32_t ns10,
+-        int32_t ns20) {
++        int32_t ns20, bool q16) {
+     assert(op->op == GGML_OP_FLASH_ATTN_EXT);
+ 
+     char base[256];
+@@ -1972,11 +1972,11 @@
+     // do bounds checks for the mask?
+     const bool bc_mask = op->src[3] && (op->src[3]->ne[1] % 8 != 0);
+ 
+-    snprintf(base, 256, "kernel_%s_%s_dk%d_dv%d",
++    snprintf(base, 256, "kernel_%s_%s_dk%d_dv%d%s",
+             "flash_attn_ext",
+             type,
+             dk,
+-            dv);
++            dv, q16 ? "_q16" : "");
+ 
+     snprintf(name, 256, "%s_mask=%d_sinks=%d_bias=%d_scap=%d_kvpad=%d_bcm=%d_ns10=%d_ns20=%d_nsg=%d",
+             base,
+--- a/src/ggml-metal/ggml-metal-ops.cpp
++++ b/src/ggml-metal/ggml-metal-ops.cpp
+@@ -3936,7 +3936,14 @@
+         ggml_metal_encoder_dispatch_threadgroups(enc, (ne01 + nqptg - 1)/nqptg, ne02, ne03, 32, nsg, 1);
+     } else if (!use_sparse && !ggml_metal_op_flash_attn_ext_use_vec(op)) {
+         // half8x8 kernel
+-        const int nqptg = OP_FLASH_ATTN_EXT_NQPSG; // queries per threadgroup
++        const char * q16_env = std::getenv("ANIMA_METAL_FA_Q16");
++        const bool q16 = q16_env && std::strcmp(q16_env, "1") == 0 &&
++            ne00 == 128 && ne20 == 128 && ne01 >= 512 && ne03 == 1 &&
++            ne02 == ne12 && ne02 == ne22 && props_dev->max_theadgroup_memory_size >= 16*(128+2*128+4*OP_FLASH_ATTN_EXT_NCPSG)*sizeof(ggml_fp16_t) &&
++            op->src[1]->type == GGML_TYPE_F16 && ggml_is_contiguous(op->src[0]) &&
++            ggml_is_contiguous(op->src[1]) && ggml_is_contiguous(op->src[2]) &&
++            !has_mask && !has_sinks && !has_bias && !has_scap && !has_rows;
++        const int nqptg = q16 ? 16 : OP_FLASH_ATTN_EXT_NQPSG; // queries per threadgroup
+         const int ncpsg = OP_FLASH_ATTN_EXT_NCPSG; // cache values per simdgroup
+ 
+         GGML_ASSERT(nqptg <= 32);
+@@ -4073,7 +4080,7 @@
+             /*.logit_softcap =*/ logit_softcap,
+         };
+ 
+-        auto pipeline = ggml_metal_library_get_pipeline_flash_attn_ext(lib, op, has_mask, has_sinks, has_bias, has_scap, has_kvpad, nsg, use_kv_f16, ns10, ns20);
++        auto pipeline = ggml_metal_library_get_pipeline_flash_attn_ext(lib, op, has_mask, has_sinks, has_bias, has_scap, has_kvpad, nsg, use_kv_f16, ns10, ns20, q16);
+ 
+         ggml_metal_encoder_set_pipeline(enc, pipeline);
+         ggml_metal_encoder_set_bytes   (enc, &args, sizeof(args), 0);

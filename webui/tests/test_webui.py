@@ -8,6 +8,8 @@ import base64
 import json
 import os
 import random
+import shutil
+import subprocess
 import struct
 import sys
 import tempfile
@@ -84,6 +86,15 @@ class MetalEngine(Folder):
             snap = dict(e._key(ref)[1])
             self.assertEqual([regular[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "1", "1"])
             self.assertEqual([snap[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "0", "0"])
+            self.assertEqual(regular["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
+            self.assertEqual(snap["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
+            for name in ("ANIMA_METAL_FA_Q16", "ANIMA_METAL_WIDE_MM_TAIL"):
+                self.assertEqual(regular[name], "auto")
+                self.assertEqual(snap[name], "0")
+                with patch.dict(os.environ, {name: "1"}):
+                    self.assertEqual(dict(e._key(ref)[1])[name], "1")
+                with patch.dict(os.environ, {name: "0"}):
+                    self.assertEqual(dict(e._key(None)[1])[name], "0")
             self.assertNotEqual(e._key(None), e._key(ref))
             with patch.dict(os.environ, {"ANIMA_METAL_WIDE_MM": "1", "ANIMA_METAL_TAE_BANDS": "0"}):
                 snap = dict(e._key(ref)[1])
@@ -91,8 +102,15 @@ class MetalEngine(Folder):
                 self.assertEqual(snap["ANIMA_METAL_TAE_BANDS"], "0")
             with patch.dict(os.environ, {"ANIMA_VAE_CPU": "1"}):
                 self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_BANDS"], "0")
+                self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_FA_Q16"], "0")
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_WIDE_MM_TAIL"], "0")
+            with patch.dict(os.environ, {"ANIMA_METAL_TAE_ENCODE_BANDS": "0"}):
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
             with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "manual"}):
                 self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+                self.assertNotIn("ANIMA_METAL_FA_Q16", dict(e._key(None)[1]))
+                self.assertNotIn("ANIMA_METAL_WIDE_MM_TAIL", dict(e._key(None)[1]))
             cfg.values["model"] = "custom.gguf"
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
 
@@ -103,6 +121,8 @@ class MetalEngine(Folder):
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
             with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}):
                 self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_WIDE_MM"], "1")
+                for name in ("ANIMA_METAL_FA_Q16", "ANIMA_METAL_WIDE_MM_TAIL"):
+                    self.assertEqual(dict(e._key(None)[1])[name], "0")
         with patch.object(engine, "APPLE_SILICON", False), patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}, clear=True):
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
 
@@ -713,6 +733,19 @@ class Times(Folder):
             clock.time(now + 0.1)
         self.assertTrue(all(0 < e[4] < 1e4 for e in self.timing.known))
         self.assertLessEqual(len(self.timing.known), 80)
+
+
+class TagEditor(unittest.TestCase):
+    def test_node_regressions(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node 22.7+ is required for the tag editor tests")
+        version = subprocess.check_output([node, "--version"], text=True, timeout=5).strip().lstrip("v")
+        if tuple(int(part) for part in version.split(".")[:2]) < (22, 7):
+            self.skipTest("Node 22.7+ is required for ES module detection")
+        result = subprocess.run([node, "--test", str(Path(__file__).with_name("test_tags.mjs"))],
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stdout)
 
 
 if __name__ == "__main__":

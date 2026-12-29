@@ -183,13 +183,46 @@ function word(raw) {
   while (tag.startsWith('(') && tag.endsWith(')')) tag = tag.slice(1, -1).replace(/:[\d.]+$/, '').trim();
   return /[,\n]/.test(tag) ? whole : tag;  // several words under one emphasis keep their brackets
 }
-export const words = (text) => pieces(text).flat().map(word).filter(Boolean);
+// Identify one enclosing emphasis group without consuming a literal suffix,
+// an alternative/wildcard, or two separate adjacent parenthesized groups.
+function emphasis(raw) {
+  const m = raw.match(/^(\s*)\(([\s\S]*)\)(\s*)$/);
+  if (!m) return null;
+  let depth = 0;
+  const enclosed = `(${m[2]})`;
+  for (let i = 0; i < enclosed.length; i++) {
+    const c = enclosed[i];
+    if (c === '\\') { i++; continue; }
+    if (enclosed[i - 1] === ':') continue;
+    if (c === '(') depth++;
+    else if (c === ')' && --depth === 0 && i !== enclosed.length - 1) return null;
+  }
+  if (depth !== 0) return null;
+  const suffix = m[2].match(/:[\d.]+\s*$/)?.[0] || '';
+  return { before: m[1], body: suffix ? m[2].slice(0, -suffix.length) : m[2], suffix, after: m[3] };
+}
+const wrap = (g, body) => `${g.before}(${body}${g.suffix})${g.after}`;
+function tagWords(raw, depth = 0) {
+  const g = depth < 32 && emphasis(raw);
+  if (g) return pieces(g.body).flat().flatMap((part) => tagWords(part, depth + 1));
+  const tag = word(raw);
+  return tag ? [tag] : [];
+}
+export const words = (text) => pieces(text).flat().flatMap((raw) => tagWords(raw));
 export const hasTag = (list, tag) => words(tag).every((part) => list.includes(part));
 
 // The words that a set, not the user, put into a prompt. One that was edited, weighted, repeated
 // or taken out since belongs to the user from then on, also when it is written again.
 const SIGNATURE = ['wavy hair', 'crown braid', 'hime cut', 'high ponytail', 'twin buns', 'medium hair'];
-const HAIR = /ponytail|twin ?tails|short hair|bob|braid|bun|hime cut|straight hair|curly|wavy hair|afro|mohawk/;
+// Only actual primary hairstyles, not substrings in bunny/bobby tags,
+// ornaments, bangs, hair conditions, or other independently chosen details.
+const HAIR = new Set(['long hair', 'very long hair', 'absurdly long hair', 'short hair', 'very short hair', 'medium hair',
+  'bob cut', 'inverted bob', 'pixie cut', 'ponytail', 'high ponytail', 'side ponytail', 'low ponytail', 'short ponytail',
+  'twintails', 'twin tails', 'low twintails', 'short twintails', 'twin braids', 'braid', 'single braid', 'french braid',
+  'side braid', 'braided ponytail', 'crown braid', 'hair bun', 'double bun', 'single hair bun', 'cone hair bun',
+  'braided bun', 'twin buns', 'half updo', 'updo', 'two side up', 'one side up', 'low-tied long hair', 'hair rings',
+  'wavy hair', 'curly hair', 'straight hair', 'drill hair', 'hime cut', 'wolf cut', 'undercut', 'dreadlocks',
+  'afro', 'buzz cut', 'topknot', 'spiked hair', 'hair slicked back', 'pompadour', 'mohawk', 'hair down']);;
 const bySets = new WeakMap();              // the signal of a prompt: a Set of words
 function forget(value) {
   const mine = bySets.get(value);
@@ -215,7 +248,10 @@ export function toggleTag(value, tag) {
   if (missing.length) {
     // A chosen hairstyle replaces the signature hairstyle of a set, never one the user wrote.
     let base = text.replace(/[\s,]+$/, '');
-    if (parts.size === 1 && HAIR.test(missing[0])) base = without(base, new Set(SIGNATURE.filter((w) => mine.has(w)))).replace(/[\s,]+$/, '');
+    if (parts.size === 1 && HAIR.has(missing[0])) {
+      const complete = new Set(tags.list.filter((item) => item.group === 'キャラセット' && hasTag(list, item.tag)).flatMap((item) => words(item.tag)));
+      base = without(base, new Set(SIGNATURE.filter((w) => mine.has(w) && complete.has(w)))).replace(/[\s,]+$/, '');
+    }
     value.v = [base, ...missing].filter(Boolean).join(', ');
     if (parts.size > 1) remember(value, missing);
     return;
@@ -241,20 +277,35 @@ export function toggleTag(value, tag) {
   value.v = without(text, parts);
 }
 // The text without some words; everything else stays as it was written.
-export function without(text, parts) {
+export function without(text, parts, depth = 0) {
   return pieces(text).flatMap((line) => {
-    const rest = line.filter((w) => !parts.has(word(w)));
+    const rest = line.map((raw) => {
+      const g = depth < 32 && emphasis(raw);
+      if (!g) return parts.has(word(raw)) ? null : raw;
+      const body = without(g.body, parts, depth + 1);
+      if (body === g.body) return raw;
+      return /[^,\s]/.test(body) ? wrap(g, body) : null;
+    }).filter((raw) => raw !== null);
     const kept = rest.join(',');
     if (rest.length === line.length) return [kept];
     return /[^,\s]/.test(kept) ? [kept.trimStart()] : [];
   }).join('\n');
 }
-// A word as it stands in the text, emphasis and capitals included; and the way back: behind another word, or in front.
-export const written = (text, tag) => pieces(text).flat().filter((w) => word(w) === tag).map((w) => w.trim()).join(', ');
+// Keep the original spelling/weight when a selected tag is taken out.
+// For a multi-tag group, restore only the removed tag with its original
+// enclosing emphasis, not the other tags that remained in the group.
+function writtenParts(raw, tag, depth = 0) {
+  const g = depth < 32 && emphasis(raw);
+  if (!g) return word(raw) === tag ? [raw.trim()] : [];
+  const names = tagWords(raw);
+  if (names.length === 1 && names[0] === tag) return [raw.trim()];
+  return pieces(g.body).flat().flatMap((part) => writtenParts(part, tag, depth + 1)).map((part) => wrap(g, part).trim());
+}
+export const written = (text, tag) => pieces(text).flat().flatMap((w) => writtenParts(w, tag)).join(', ');
 export function putBack(text, raw, after) {
   const lines = pieces(text);
   for (const line of lines) {
-    const i = after ? line.findLastIndex((w) => word(w) === after) : -1;
+    const i = after ? line.findLastIndex((w) => tagWords(w).includes(after)) : -1;
     if (i >= 0) { line.splice(i + 1, 0, ` ${raw}`); return joined(lines); }
   }
   if (lines[0].every((w) => !w.trim())) lines[0] = [raw];

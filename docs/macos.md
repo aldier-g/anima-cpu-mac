@@ -34,6 +34,30 @@ The native build includes pinned libwebp (for WebUI thumbnails and WebP output) 
 On a fresh installation the Linux-specific resource monitor is disabled, CPU threads are set to
 four, and models unload when the queue becomes idle. Existing user setting files are preserved.
 
+## Memory and process safety
+
+The Mac WebUI uses a short-cached, best-effort estimate of available memory
+from `vm_stat` rather than Linux's `/proc/meminfo`. The estimate is not a
+guarantee of allocatable unified memory. Full VAE and tiny VAE outside the
+verified banded Metal size/budget use conservative automatic tile selection
+when memory is short or unavailable. For the verified Anima Q4 / tiny Metal /
+64 MiB band profile, outer tiling is not selected automatically: the banded
+conversion limits workspace, while outer tiling can change image pixels
+and slow the job. This preserves the tested profile even if memory estimates
+fluctuate. For other paths, automatic outer tiling under pressure can change
+image pixels. The explicit tiling setting always takes precedence.
+If the verified profile still runs out of memory, reduce the resolution or
+explicitly enable tiling; large diffusion workloads may exceed memory either way.
+
+The default Mac installation still unloads the engine after the queue becomes
+idle (`keep_alive=0`). The automatic setting now has a Mac memory estimate.
+A private supervisor runs sd-server on macOS and closes it if the WebUI's
+parent pipe closes, including an abrupt WebUI exit. Only that specific
+engine is managed, not other processes or independent installations.
+A stalled supervisor is terminated with its own dedicated process group.
+The private Unix socket uses a short path, and a missing idle directory is
+recreated. Other platforms retain their existing engine launch routes.
+
 ## Phone access
 
 The default binds localhost only. On a trusted home Wi-Fi network, explicitly select the Mac's
@@ -67,28 +91,37 @@ to the public Internet or share the token. The address above is an example, not 
 
 On the tested Apple A18 Pro with 8 GiB RAM, the Python WebUI automatically
 selects the following experimental flags when using the default Anima Q4
-model. Tiny Metal VAE banding is enabled for both paths; the original
+model. Tiny Metal VAE banding is enabled for both paths (encode eligibility begins at 512²); the original
 kernel and whole-file weight mapping are retained for SnapRef because
 the reference path cannot release its one-time weight mappings.
 
-| Generation | Wide GEMM | Banded TAE | Phase mmap |
-|---|---|---|---|
-| Text to image or LoRA | On | On | On |
-| SnapRef (with or without LoRA) | Off | On | Off |
+| Generation | Wide GEMM | Banded TAE decode | Banded TAE encode | Phase mmap |
+|---|---|---|---|---|
+| Text to image or LoRA | On | On | On | On |
+| SnapRef (with or without LoRA) | Off | On | On | Off |
 
-The full or CPU VAE route does not enable Metal TAE banding. The engine's
-existing eligibility guards still apply. Explicit individual environment
-flags take precedence, and changing the selected reference mode starts
-a new engine with the resolved environment (the WebUI already restarts
-when SnapRef settings change). CLI defaults are unchanged.
+The full or CPU VAE route does not enable Metal TAE banding. On the verified
+A18 Pro 8 GiB host only, ordinary and LoRA jobs using the tiny Metal VAE also
+select `auto` for Q16 Flash Attention and partial-tile wide GEMM. The
+individual GPU operations use the faster kernels only at query/activation
+lengths of 3952 or greater, subject to all existing guards. Small images
+and small first passes retain their previous kernels. SnapRef and the CPU
+or full VAE route retain the previous selection. See
+[adaptive profile measurements](metal-auto-profile.md).
+
+Explicit individual environment flags take precedence; `1` retains the
+previous experimental behavior, `0` disables it, and CLI defaults when
+unset are unchanged. Changing reference mode starts a new engine with
+the resolved environment (as before); image size does not require an
+engine restart.
 
 On other Apple Silicon hosts this profile is opt-in using
 `ANIMA_METAL_PROFILE=auto bash webui.sh`. To use only explicitly selected
 flags on any Mac, set `ANIMA_METAL_PROFILE=manual`. For example, to disable
-all three experiments:
+all generation experiments:
 
 ```sh
-ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 bash webui.sh
+ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_TAE_ENCODE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 ANIMA_METAL_FA_Q16=0 ANIMA_METAL_WIDE_MM_TAIL=0 bash webui.sh
 ```
 
 Linux and non-default model names retain their existing settings. Hardware
@@ -120,6 +153,23 @@ reviews agreed that the phase release is disabled for reference use and
 that the timing differences warrant conservative flag selection rather
 than speculative changes to matrix kernel tails.
 
+## Experimental partial-tile GEMM
+
+The explicit `ANIMA_METAL_WIDE_MM_TAIL=1` flag, together with
+`ANIMA_METAL_WIDE_MM=1`, extends the wide matrix kernel to non-multiple
+N shapes. Same-machine ABBA runs showed a small CLI improvement
+(about 2–4%) with byte-identical images. See
+[partial N tile experiment](metal-wide-tail.md). The verified A18 Pro
+WebUI profile selects the narrower `auto` mode described above.
+
+## High-resolution Anima refine
+
+The existing 1.5x redraw path can use banded Metal TAE encoding and
+extended decoder bounds up to 1248×1824. A real local two-step refine
+completed at that resolution, using less than 1 GiB of workspace in each
+VAE conversion. See [high-resolution TAE](metal-tae-hires.md) for raw
+tensor equality checks, timing and the safety limits.
+
 ## Experimental image upscaling
 
 The separate RealESRGAN x4 CLI upscaling path can use Metal row bands for
@@ -133,7 +183,7 @@ reproduction instructions.
 ```sh
 python3 tools/check_metal_vae.py --size 512
 bash tools/benchmark_macos.sh 3
-python3 webui/tests/test_webui.py
+python3 -m unittest discover -s webui/tests
 ```
 
 Benchmarks use a synthetic cat illustration prompt, 512×512, 4 steps, Euler/beta,

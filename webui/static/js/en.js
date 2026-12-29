@@ -1,5 +1,10 @@
 // English texts, by their Japanese original. Loaded only when the page is shown in English.
 export default {
+  'Mac では軽い変換を Metal で行います。高画質は CPU を使い、時間とメモリの負担が大きくなります。8 GB の Mac では軽い変換を推奨します': 'On Mac, the tiny decoder uses Metal. The full decoder uses CPU and requires more time and memory. The tiny decoder is recommended on 8 GB Macs.',
+  '検証済みの軽い Metal 変換は画質維持のため自動分割しません。ほかの変換はメモリが足りないときに自動で分割します': 'Validated tiny Metal conversion is not automatically tiled to preserve image quality. Other paths tile automatically when memory is short.',
+  '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)': 'The full decoder gives slightly cleaner lines, but at 832×1216 uses about 8.5 GB and takes longer (about 13 seconds more on Ryzen AI Max+ 395).',
+  '「軽い」は時間が変わりません。「くっきり」は 2〜3 割長くかかります': 'Light previews take no extra time. Sharp previews take 20–30% longer.',
+
   // tag groups
   束: 'Sets', キャラセット: 'Characters', 衣装セット: 'Outfits', '{n}件': '{n} tags', 選択中: 'Chosen', '選択中 {n}件': 'Chosen: {n}', 選択中のタグを一覧で見る: 'Show all chosen tags', セットの語: 'From sets', 自由入力: 'Your own words', まだ何も選んでいません: 'Nothing chosen yet',
   人物: 'People', 髪型: 'Hairstyle', 髪の色: 'Hair colour', 目: 'Eyes', 表情: 'Expression', 構図: 'Framing', ポーズ: 'Pose', 服装: 'Clothes', 小物: 'Objects', '光・天気': 'Light, weather', 画風: 'Style', 生き物: 'Animals', 食べ物: 'Food',
