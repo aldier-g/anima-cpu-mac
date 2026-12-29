@@ -37,6 +37,7 @@ git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_attention.patch"
 for patch in snapref_cache tae_bands trim_text; do git -C "$WORK/src" apply "$ROOT/patches/$patch.patch"; done
 git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_cpu_opt.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-wide-mm.patch"
+git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-fa-q16.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-bands.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal-phase-mmap.patch"
