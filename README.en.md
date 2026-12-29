@@ -2,14 +2,16 @@
 
 ## Apple Silicon / Metal port (experimental)
 
-Native ARM64 build with Metal GPU and the existing WebUI, tested on an 8 GB MacBook Neo (A18 Pro).
+Native ARM64 build with Metal GPU and the existing WebUI, tested on an 8 GB MacBook Neo (A18 Pro) with ordinary, LoRA and SnapRef CLI generation.
 
 - `bash install-macos.sh` to build and download checksum-pinned models.
 - `bash webui.sh` to launch.
 - 512×512 / 4 steps, CPU-to-Metal VAE experiment: 23.52 s → 17.75 s (CLI, one run each).
+- Fixed upstream settings profile (832×1216, 4+1 steps): 37.83 → 37.95 s, VAE workspace 2223 → 392 MiB, all four PNGs identical. [Comparison and reproduction](docs/macos-upstream-profile.md).
+- The WebUI selects an optimization profile for ordinary/LoRA vs SnapRef on the tested host ([details](docs/macos.md#metal-optimization-profile)).
 - See the [macOS guide](docs/macos.md) for reproducible benchmarks, LAN setup, scope, and limitations.
 
-Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu), with thanks. Other Mac configurations, SnapRef/LoRA and two-stage generation remain unverified here.
+Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu), with thanks. Other Mac configurations remain unverified.
 
 
 [日本語](README.md) | English

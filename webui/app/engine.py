@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import ctypes
+import functools
 import json
 import os
 import re
 import shutil
 import signal
+import subprocess
 import tempfile
 import time
 from collections import deque
@@ -66,6 +68,34 @@ def mem_available() -> int:
     return 0
 
 
+@functools.lru_cache(maxsize=1)
+def verified_metal_host() -> bool:
+    """Default to the measured profile only on the tested A18 Pro, 8 GiB host."""
+    try:
+        brand = subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], text=True, timeout=2, stderr=subprocess.DEVNULL).strip()
+        memory = subprocess.check_output(
+            ["/usr/sbin/sysctl", "-n", "hw.memsize"], text=True, timeout=2, stderr=subprocess.DEVNULL).strip()
+        return brand == "Apple A18 Pro" and memory == str(8 << 30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def metal_profile(snapref: bool, tiny_metal: bool, model: str) -> dict:
+    """Resolve experimental flags at engine startup; explicit overrides win."""
+    if not APPLE_SILICON or model != "anima-q4.gguf":
+        return {}
+    profile = os.environ.get("ANIMA_METAL_PROFILE")
+    if not (profile == "auto" or (profile is None and verified_metal_host())):
+        return {}
+    defaults = {
+        "ANIMA_METAL_TAE_BANDS": "1" if tiny_metal else "0",
+        "ANIMA_METAL_WIDE_MM": "0" if snapref else "1",
+        "ANIMA_METAL_PHASE_MMAP": "0" if snapref else "1",
+    }
+    return {name: os.environ.get(name, value) for name, value in defaults.items()}
+
+
 class Engine:
     def __init__(self, config: Config, on_change):
         self.config, self.on_change = config, on_change
@@ -114,8 +144,10 @@ class Engine:
         # Aligned mmap weights allow the tiny VAE to decode correctly on Metal.
         # Keep the full VAE's prior CPU path (higher memory use) and a fallback.
         if APPLE_SILICON:
-            if c["decoder"] != "tae" or os.environ.get("ANIMA_VAE_CPU") == "1":
+            tiny_metal = c["decoder"] == "tae" and os.environ.get("ANIMA_VAE_CPU") != "1"
+            if not tiny_metal:
                 args += ["--backend", "vae=cpu"]
+            env.update(metal_profile(bool(snapref), tiny_metal, c["model"]))
         if c["decoder"] == "tae":
             args += ["--taesd", "taew.safetensors"]
         if c["threads"]:

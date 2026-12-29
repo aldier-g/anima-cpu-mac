@@ -75,6 +75,38 @@ class MetalEngine(Folder):
                 self.assertIn("vae=cpu", e._key(None)[0])
 
 
+    def test_metal_profile_switches_snapref_and_respects_overrides(self):
+        cfg = server.cfg.Config(self.dir)
+        e = engine.Engine(cfg, lambda: None)
+        ref = (1.0, "cs", 1)
+        with patch.object(engine, "APPLE_SILICON", True), patch.object(engine, "verified_metal_host", return_value=True), patch.dict(os.environ, {}, clear=True):
+            regular = dict(e._key(None)[1])
+            snap = dict(e._key(ref)[1])
+            self.assertEqual([regular[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "1", "1"])
+            self.assertEqual([snap[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "0", "0"])
+            self.assertNotEqual(e._key(None), e._key(ref))
+            with patch.dict(os.environ, {"ANIMA_METAL_WIDE_MM": "1", "ANIMA_METAL_TAE_BANDS": "0"}):
+                snap = dict(e._key(ref)[1])
+                self.assertEqual(snap["ANIMA_METAL_WIDE_MM"], "1")
+                self.assertEqual(snap["ANIMA_METAL_TAE_BANDS"], "0")
+            with patch.dict(os.environ, {"ANIMA_VAE_CPU": "1"}):
+                self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_BANDS"], "0")
+            with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "manual"}):
+                self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+            cfg.values["model"] = "custom.gguf"
+            self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+
+    def test_metal_profile_other_hosts_are_opt_in(self):
+        cfg = server.cfg.Config(self.dir)
+        e = engine.Engine(cfg, lambda: None)
+        with patch.object(engine, "APPLE_SILICON", True), patch.object(engine, "verified_metal_host", return_value=False), patch.dict(os.environ, {}, clear=True):
+            self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+            with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}):
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_WIDE_MM"], "1")
+        with patch.object(engine, "APPLE_SILICON", False), patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "auto"}, clear=True):
+            self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+
+
 class ConvertLora(Folder):
     def test_formats_lead_to_the_same_file(self):
         for keys, name in ((KOHYA, "sd-scripts"), (COMFY, "comfyui"), (SDCPP, "sdcpp")):
