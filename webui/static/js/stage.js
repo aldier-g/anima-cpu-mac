@@ -15,15 +15,20 @@ let before = null;                        // {uid, canvas}: that preview, to lie
 export const pin = (uid) => look(uid, uid === live()[0]?.uid ? 'auto' : 'pinned');
 const STAGES = { wait: '順番を待っています', load: '準備しています', draw: '描いています', decode: '仕上げています' };
 
-// how far it is, moved on between the reports of the server by its own estimate
+// how far it is and the seconds left, moved on between the reports of the server
+let calm = {};                            // what was shown last: the number does not go up again for a little
 export function fraction() {
   const p = progress.peek();
-  if (!p) return [0, null];
+  if (!p || !p.time) return [0, null];
   const since = (performance.now() - p.at) / 1000;
-  if (p.left === null) return [p.done, null];
-  const left = Math.max(0, p.left - since);
-  const done = p.stage === 'decode' ? 0.99 : p.done + (1 - p.done) * Math.min(1, since / p.left) * 0.97;
-  return [Math.min(done, 0.99), left];
+  const [begun, part, rest, sure] = p.time;
+  const into = begun + since;
+  let left = Math.max(part - into, into * 0.1) + rest * (sure + Math.max(into, part)) / (sure + part); // left() in timing.py
+  const was = calm.id === p.id ? calm : { left: 0, done: 0 };
+  if (left > was.left && left < was.left * 1.15 + 0.5) left = was.left || left;
+  const spent = p.elapsed + since;
+  calm = { id: p.id, left, done: Math.max(was.done, Math.min(spent / (spent + left), 0.99)) };
+  return [calm.done, left];
 }
 // one slow clock for everything that moves while drawing: four small updates a second, none when idle
 const beats = new Set();
@@ -93,7 +98,7 @@ function liveFrame() {
     const p = progress.v;
     if (!p) return;
     const where = p.passes > 1 && p.stage === 'draw' ? (p.pass > 1 ? t('仕上げ') : t('下描き')) : t(STAGES[p.stage] || STAGES.draw);
-    label.textContent = p.total && p.stage === 'draw' ? `${where} ${Math.min(p.step + 1, p.total)}/${p.total}` : where;
+    label.textContent = p.total && p.stage !== 'load' ? `${where} ${Math.min(p.step + 1, p.total)}/${p.total}` : where;
   });
   const off = beat(() => { const [f, left] = fraction(); bar.style.transform = `scaleX(${f})`; time.textContent = left ? t('残り約{x}', { x: duration(Math.ceil(left)) }) : ''; });
   effect(() => off);
@@ -186,8 +191,17 @@ export function strip() {
 }
 
 export const openQueue = panel((anchor) => {
+  const all = h('span.dim');              // until everything is drawn
+  const tell = () => {
+    const { left, current } = queue.peek();
+    const now = current ? fraction()[1] : 0;
+    const waiting = left * (progress.peek()?.pace ?? 1); // if this one takes longer than expected, they will, too
+    all.textContent = left === null || now === null || !(waiting + now) ? '' : t('残り約{x}', { x: duration(Math.ceil(waiting + now)) });
+  };
+  effect(() => { queue.v; tell(); });
+  effect(() => beat(tell));
   popover(anchor, h('div.queuebox',
-    h('div.sec', h('h3', () => t('待ち {n}枚', { n: queue.v.count })), h('span.dim', () => (queue.v.left ? t('残り約{x}', { x: duration(queue.v.left) }) : '')), h('span.fill'),
+    h('div.sec', h('h3', () => t('待ち {n}枚', { n: queue.v.count })), all, h('span.fill'),
       () => button(queue.v.paused ? 'play' : 'pause', queue.v.paused ? t('再開') : t('一時停止'), () => queueAct(queue.v.paused ? 'resume' : 'pause'))),
     h('div.jobs', () => (queue.v.waiting.length ? queue.v.waiting.map((j) => h('div.job', h('span.shape', { style: { 'aspect-ratio': `${j.w}/${j.h}` } }), h('span', j.prompt || t('(プロンプトなし)')),
       iconButton('bolt', t('次に描く'), () => queueAct('first', j.id), { class: 'ib tiny' }), iconButton('x', t('取り消す'), () => queueAct('cancel', j.id), { class: 'ib tiny' }))) : h('p.none', t('待っているものはありません')))),

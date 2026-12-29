@@ -20,6 +20,7 @@ import server  # noqa: E402  (also puts tools/ on the path)
 import convert_lora  # noqa: E402
 from app import meta  # noqa: E402
 from app.jobs import FIELDS, expand, first_pass, normalize  # noqa: E402
+from app.timing import Timing, left  # noqa: E402
 
 
 def png(w=64, h=96, color=(10, 200, 30), text=None) -> bytes:
@@ -325,6 +326,19 @@ class Http(Folder):
             ("POST", "/api/scan", post, b"{}"), ("POST", "/api/settings", post, b"[1]"), ("POST", "/api/settings", post, b'{"threads": 9999}'), ("POST", "/api/upload/ref", post, b"not a picture"), ("GET", "/api/scan", {}, None))]
         self.assertEqual(codes, [403, 403, 403, 200, 400, 400, 415, 405])
 
+    def test_estimate(self):
+        def ask(params):
+            return "POST", "/api/estimate", {"X-Anima": "1"}, json.dumps({"params": params}).encode()
+        wide = {"width": 832, "height": 1216}
+        self.assertEqual(json.loads(self.talk(ask([wide]))[0][2]), {"seconds": [None]})
+        app = server.App(self.dir)
+        Computer(app.queue.timing).draw(**wide)
+        app.library.close()
+        good, bad = self.talk(ask([wide, {**wide, "steps": 8}, {**wide, "steps": 0}, {"width": "x"}]), ask("x"))
+        seconds = json.loads(good[2])["seconds"]
+        self.assertLess(seconds[0], seconds[1])
+        self.assertEqual((seconds[2:], bad[0]), ([None, None], 400))
+
     def test_token(self):
         ok, cookie, wrong, none = self.talk(
             ("GET", "/?token=s3cret", {"Host": "192.168.0.9:7860"}, None), ("GET", "/api/loras", {"Host": "192.168.0.9:7860", "Cookie": "anima=s3cret"}, None),
@@ -383,19 +397,194 @@ class FastEngine(Folder):
         (self.dir / "bin-lowmem" / "sd-cli").unlink()
         self.assertFalse([m for m in c.missing() if m.startswith("bin-")])
 
-    def test_speeds_are_kept_apart(self):
-        from app.jobs import Speed
-        from app.library import Library
-        c = self.config()
-        lib = Library(c)
-        lib.set_kv("speed", {"": 10.0, "decode:tae": 2.0})
-        speed = Speed(lib, c)
-        self.assertAlmostEqual(speed.rates[""], 5.5)  # a guess until the fast engine has drawn something
-        speed.learn("", 4.0)
-        self.assertEqual(speed.rates, {"": 4.0})
-        c.update({"engine": "standard"})
-        self.assertEqual(speed.rates[""], 10.0)
-        self.assertEqual(Speed(lib, c).known["bin-fast"], {"": 4.0})
+
+class Computer:
+    """One that does not exist: draws in no time and reports its steps as sd-server does.
+
+    A run of the model takes power * megapixels ** curve seconds, the finish decode seconds for every megapixel."""
+
+    def __init__(self, timing, power=9.0, curve=1.15, decode=3.0, start=0.5, disk=0.0, noise=0.03, tiles=0):
+        self.timing, self.power, self.curve, self.decode, self.start, self.disk = timing, power, curve, decode, start, disk
+        self.noise, self.tiles, self.rng, self.cold, self.slower = noise, tiles, random.Random(4), True, 1.0
+
+    def draw(self, look=0.12, whole=True, **settings):
+        """Returns (seconds it took, seconds promised beforehand, [(seconds shown to be left, seconds really left), ...])."""
+        p = normalize({"prompt": "x", **settings})
+        tiled = bool(self.tiles)
+        promised, clock = self.timing.total(p, tiled), self.timing.clock(p, 0.0, cold=self.cold, tiled=tiled)
+        t, reports = self.start if self.cold else 0.05, []
+
+        def takes(seconds):
+            return seconds * self.slower * (1 + self.rng.uniform(-self.noise, self.noise))
+        for n, stage in enumerate(clock.stages, 1):
+            reports.append((t, "preparing", n, None, None))
+            for i, (_, size, _) in enumerate(stage, 1):
+                t += takes(self.power * size ** self.curve * (1.25 if p["loras"] else 1)) + (self.disk if self.cold else 0)
+                self.cold = False
+                reports.append((t, "sampling", n, i, len(stage)))
+        reports.append((t, "vae_decode", n, None, None))
+        finish = takes(self.decode * p["width"] * p["height"] / 1e6)
+        for i in range(self.tiles):
+            t += finish / self.tiles
+            reports.append((t, "tiling", n, i + 1, self.tiles))
+        end = t if self.tiles else t + finish
+        shown, k, number = [], 0, clock.time(0.0)
+        at = now = look
+        while now < end:
+            while k < len(reports) and reports[k][0] <= now:
+                k += 1
+            if k:
+                _, what, n, done, count = reports[k - 1]
+                clock.see({"stage": what, "pass": n, "completed": done, "total": count}, now - look / 2)
+                number, at = clock.time(now), now
+            for later in (0, look / 2):  # the page counts on between two looks
+                if number and now + later < end:
+                    shown.append((left(number[0] + now + later - at, *number[1:]), end - now - later))
+            now += look
+        clock.learn(end, whole)
+        return end, promised, shown
+
+
+def off(drawn) -> float:
+    """How far the number shown was from the truth, on average, as a share of the whole time."""
+    end, _, shown = drawn
+    return sum(abs(a - b) for a, b in shown) / len(shown) / end
+
+
+class Times(Folder):
+    """The time left: it has to be right on computers that are nothing like the one it was written on."""
+    WIDE, SMALL = {"width": 832, "height": 1216}, {"width": 512, "height": 512}
+    LORA = {"loras": [{"id": "a", "name": "a", "weight": 1}]}
+
+    def setUp(self):
+        super().setUp()
+        self.config = server.cfg.Config(self.dir)
+        self.library = server.Library(self.config)
+        self.timing = Timing(self.library, self.config)
+
+    def tearDown(self):
+        self.library.close()
+        super().tearDown()
+
+    def test_every_computer(self):
+        for name, how in {"fast": {"power": 0.9, "decode": 0.3}, "slow": {"power": 40, "decode": 15, "start": 6}, "as here": {"power": 2.9, "decode": 0.8},
+                          "large pictures are hard": {"curve": 1.5}, "and easy": {"curve": 1.0}, "a slow finish": {"decode": 15}, "a quick one": {"decode": 0.4},
+                          "a slow disk": {"disk": 15}, "uneven": {"noise": 0.2}}.items():
+            with self.subTest(name):
+                self.timing.known = []
+                pc = Computer(self.timing, **how)
+                end, promised, shown = pc.draw(**self.WIDE)
+                self.assertIsNone(promised)
+                self.assertGreater(end - shown[0][1], end * 0.05)  # no number before there is something to go by
+                pc.draw(**self.WIDE)
+                for settings in (self.WIDE, self.SMALL, {**self.WIDE, "steps": 12}, {**self.WIDE, **self.LORA}, {**self.WIDE, **self.LORA}, self.WIDE):
+                    drawn = pc.draw(**settings)
+                    self.assertLess(abs(drawn[1] / drawn[0] - 1), 0.25, settings)
+                    self.assertLess(off(drawn), 0.12, settings)
+                self.assertLess(abs(drawn[1] / drawn[0] - 1), 0.12)
+
+    def test_the_finish_is_learned_though_the_last_step_is_never_seen(self):
+        # the engine goes from the last step to the finish between two looks: once, nothing was learned from that,
+        # and a made-up 17 seconds were promised for it ever after
+        pc = Computer(self.timing, power=2.9, decode=0.8)
+        for _ in range(3):
+            end, promised, shown = pc.draw(**self.WIDE, **self.LORA)
+        self.assertLess(abs(promised - end), 0.5)
+        self.assertLess(max(abs(a - b) for a, b in shown), 1.0)
+        rate = {e[0]: e[4] for e in self.timing.known if e[0] == "end"}
+        self.assertAlmostEqual(rate["end"], 0.8, delta=0.15)
+
+    def test_slower_all_at_once(self):
+        pc = Computer(self.timing)
+        for _ in range(3):
+            pc.draw(**self.WIDE)
+        pc.slower = 2.0  # a laptop goes from its charger to the battery
+        first, second, third = (pc.draw(**self.WIDE, steps=8) for _ in range(3))
+        self.assertLess(off(first), 0.3)  # put right while it is drawn
+        self.assertLess(abs(second[1] / second[0] - 1), 0.2)
+        self.assertLess(abs(third[1] / third[0] - 1), 0.1)
+        self.assertLess(abs(pc.draw(**self.SMALL)[1] / pc.draw(**self.SMALL)[0] - 1), 0.25)  # what was not drawn since, too
+
+    def test_other_settings_are_measured_anew(self):
+        pc = Computer(self.timing)
+        for _ in range(2):
+            pc.draw(**self.WIDE)
+        before = self.timing.total(normalize({"prompt": "x", **self.WIDE}))
+        self.config.values["threads"] = 2
+        pc.power, pc.decode = 60, 20
+        end, promised, shown = pc.draw(**self.WIDE)
+        self.assertIsNone(promised)
+        self.assertLess(abs(shown[-1][0] - shown[-1][1]), end * 0.05)
+        self.assertLess(abs(self.timing.total(normalize({"prompt": "x", **self.WIDE})) / end - 1), 0.1)
+        self.config.values["threads"] = 0
+        self.assertAlmostEqual(self.timing.total(normalize({"prompt": "x", **self.WIDE})), before)
+
+    def test_kept_for_this_computer_only(self):
+        Computer(self.timing).draw(**self.WIDE)
+        again = Timing(self.library, self.config)
+        p = normalize({"prompt": "x", **self.WIDE})
+        self.assertAlmostEqual(again.total(p), self.timing.total(p), places=2)
+        self.library.set_kv("timing", {**self.library.kv("timing"), "computer": 1})
+        self.assertIsNone(Timing(self.library, self.config).total(p))
+
+    def test_a_disk_that_has_to_be_read(self):
+        pc = Computer(self.timing)
+        for _ in range(3):
+            end = pc.draw(**self.SMALL)[0]
+        pc.cold, pc.disk = True, 30.0
+        self.assertGreater(pc.draw(**self.SMALL)[0], 30)
+        self.assertLess(abs(pc.draw(**self.SMALL)[1] / end - 1), 0.1)
+        pc.cold = True
+        pc.draw(**self.SMALL, steps=1)  # nothing but the first step: it is left out
+        self.assertLess(abs(pc.draw(**self.SMALL)[1] / end - 1), 0.1)
+
+    def test_a_finish_in_tiles(self):
+        self.config.values["decoder"] = "vae"
+        pc = Computer(self.timing, power=2.9, decode=45, tiles=40)
+        first, second = pc.draw(**self.WIDE), pc.draw(**self.WIDE)
+        self.assertLess(off(first), 0.3)
+        self.assertLess(off(second), 0.05)
+        clock = self.timing.clock(normalize({"prompt": "x", **self.WIDE}))
+        self.assertEqual(clock.see({"stage": "tiling", "pass": 2, "completed": 12, "total": 40}, 9.0), ("decode", 2, 12, 40))
+
+    def test_cancelled(self):
+        pc = Computer(self.timing)
+        pc.draw(**self.WIDE)
+        clock = self.timing.clock(normalize({"prompt": "x", **self.WIDE, "steps": 12}), 0.0)
+        for i in range(1, 5):
+            clock.see({"stage": "sampling", "pass": 1, "completed": i, "total": 12}, i * 4.0)
+        known = len(self.timing.known)
+        clock.learn(17.0, whole=False)
+        self.assertEqual(len(self.timing.known), known)
+        small = next(e for e in self.timing.known if e[0] == "step" and e[3] < 0.3)
+        self.assertAlmostEqual(small[4] * small[3] * (1 + small[3] / 3), 4.0, delta=0.8)  # the four steps count
+
+    def test_work_of_the_steps(self):
+        def units(**settings):
+            stages = self.timing.steps(normalize({"prompt": "x", **settings}))
+            return [[round(u / stage[0][2], 2) for _, _, u in stage] for stage in stages]
+        self.assertEqual(units(**self.SMALL), [[1, 1, 1, 1]])
+        self.assertEqual(units(**self.SMALL, sampler="heun"), [[1, 1, 1, 0.5]])  # the last step runs the model once
+        self.assertEqual(units(**self.SMALL, sampler="dpm++2s_a"), [[1, 2, 2, 1]])
+        self.assertEqual([len(s) for s in units(**self.WIDE, steps=12, hires_steps=2)], [12, 2])
+        self.assertEqual(units(**self.SMALL, sigmas="1.0, 0.6, 0.2, 0"), [[1, 1, 1]])
+
+    def test_any_report_at_any_time(self):
+        rng = random.Random(3)
+        for _ in range(300):
+            p = normalize({"prompt": "x", **rng.choice((self.WIDE, self.SMALL)), "steps": rng.randint(1, 5), "hires_steps": rng.randint(1, 3)})
+            clock, now = self.timing.clock(p, 0.0, cold=rng.random() < 0.5), 0.0
+            for _ in range(rng.randint(0, 12)):
+                now += rng.random()
+                count = rng.choice((None, 0, 1, 4, 7, 64))
+                clock.see({"stage": rng.choice(("waiting", "loading", "preparing", "sampling", "vae_encode", "vae_decode", "tiling", "encoding", "news")),
+                           "pass": rng.choice((None, 0, 1, 2, 3)), "completed": count and rng.randint(0, count), "total": count}, now)
+                number = clock.time(now)
+                self.assertTrue(number is None or left(*number) >= 0)
+            clock.learn(now, rng.random() < 0.7)
+            clock.time(now + 0.1)
+        self.assertTrue(all(0 < e[4] < 1e4 for e in self.timing.known))
+        self.assertLessEqual(len(self.timing.known), 80)
 
 
 if __name__ == "__main__":

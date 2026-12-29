@@ -35,6 +35,7 @@ class Cancelled(Exception):
     pass
 
 
+LOOK = 0.12  # seconds between two looks at how far the engine is
 CRASHED = "エンジンが途中で終了しました(メモリ不足の可能性があります)"
 
 
@@ -250,7 +251,7 @@ class Engine:
         try:
             while True:
                 try:
-                    await asyncio.wait_for(cancelled.wait(), 0.12 if not asked else 0.05)
+                    await asyncio.wait_for(cancelled.wait(), 0.05 if asked else LOOK)
                 except asyncio.TimeoutError:
                     pass
                 if cancelled.is_set() and not asked:

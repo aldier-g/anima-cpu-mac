@@ -26,7 +26,7 @@ The browser opens `http://127.0.0.1:7860/`. You need Python 3.9 or later and a r
 ## Draw
 
 - Write the **prompt** as tags. **Tags** offers a list of 660 to choose from; typing Japanese suggests the English tag.
-- **Finish** shows how long a picture will take on this computer, learned from the pictures drawn so far.
+- **Finish** shows how long a picture will take on this computer. That is learned only from the pictures drawn on it, and the time left is put right with every step. For the first picture, and the first one after changing the engine or the number of threads, the numbers appear when the first step is done.
 - The picture appears while it is drawn. More can wait in the queue; ∞ keeps drawing until you stop it.
 - **All settings** has everything: sampler, CFG, two-stage drawing, sigmas and so on. What differs from the standard is marked; click the mark to put it back.
 - `(smile:1.2)` for emphasis (or Ctrl+Up/Down), `{morning|night}` for a random choice, and `__name__` for a random line of `~/anima/wildcards/name.txt`.

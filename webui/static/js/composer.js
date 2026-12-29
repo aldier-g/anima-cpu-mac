@@ -1,6 +1,6 @@
 // The left side: what to draw. The few things everybody needs are in sight, everything else under "詳細設定".
 import { h, effect, computed, signal, icon, t, duration, stored, key, untracked, panel, lang } from './core.js';
-import { server, queue, form, count, endless, formTime, estimate, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
+import { server, queue, form, count, endless, formTime, effortTimes, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
   loras, presets, pictures, changedAt, api, failed, toast, values, fill, live, replaced } from './store.js';
 import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
 import { promptBox, words, hasTag, toggleTag } from './editor.js';
@@ -104,13 +104,12 @@ function shape() {
 // --- finish, number, seed ---
 function effort() {
   const chosen = computed(() => EFFORTS.findIndex((e) => e.steps === form.steps.v && e.hires_steps === form.hires_steps.v));
-  const seconds = (e) => { const p = {}; for (const k in form) p[k] = form[k].v; return estimate({ ...p, steps: e.steps, hires_steps: e.hires_steps }); };
   const amount = signal(endless.peek() ? 'loop' : count.peek());
   effect(() => { const v = amount.v; endless.v = v === 'loop'; if (v !== 'loop') count.v = v; });
   return h('section',
     h('div.sec', h('h3', t('仕上がり'))),
     h('div.seg.two', { role: 'radiogroup', 'aria-label': t('仕上がり') }, EFFORTS.map((e, i) => h('button', { type: 'button', role: 'radio', 'aria-checked': () => (chosen.v === i ? 'true' : 'false'), onclick: () => { form.steps.v = e.steps; form.hires_steps.v = e.hires_steps; } },
-      h('span', t(e.name)), h('small', () => { const s = seconds(e); return s ? duration(s) : t('{n}ステップ', { n: e.steps }); })))),
+      h('span', t(e.name)), h('small', () => { const s = effortTimes.v[i]; return s ? duration(s) : t('{n}ステップ', { n: e.steps }); })))),
     h('div.pair',
       h('div', h('div.sec', h('h3', t('枚数'))), segmented(amount, [[1, '1'], [2, '2'], [4, '4'], [8, '8'], ['loop', icon('loop', 17), t('止めるまで描き続ける')]], { label: t('枚数') })),
       h('div', h('div.sec', h('h3', t('シード'), h('span.hint', { title: t('絵の種になる番号。同じ番号と設定なら同じ絵になります'), tabIndex: 0 }, '?'))), seedField())));

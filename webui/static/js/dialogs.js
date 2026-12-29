@@ -1,5 +1,5 @@
 // Settings, the command palette, comparison tables, the list of keys.
-import { h, effect, signal, icon, t, key, stored, setLanguage, duration, panel, clamp } from './core.js';
+import { h, effect, signal, icon, t, key, stored, setLanguage, duration, panel, clamp, later } from './core.js';
 import { settings, change, server, api, failed, toast, form, values, estimate, loras, presets, fill, view, queue, queueAct } from './store.js';
 import { dialog, button, segmented, slider, toggle, select, row } from './controls.js';
 import { start } from './composer.js';
@@ -165,7 +165,9 @@ export const openSweep = panel(() => {
     return k === 'lora' ? `${label} ${v.loras[0].weight}` : k === 'seed' ? `${t('シード')} ${v.seed}` : `${label} ${v[k]}`;
   };
   const variants = () => { const out = []; const xs = list(0); const ys = list(1); for (const y of ys) for (const x of xs) { const v = { ...y, ...x, column: nameOf(0, x), line: nameOf(1, y) }; for (const e of [x, y]) if (e.from) { v.prompt = (v.prompt ?? form.prompt.v).replaceAll(e.from, e.to); } delete v.from; delete v.to; out.push(v); } return out; };
-  const total = () => variants().reduce((s, v) => s + (estimate({ ...values(), ...v }) || 0), 0);
+  const total = signal(null);
+  const weigh = later(async () => { const all = await estimate(variants().map((v) => ({ ...values(), ...v }))); total.v = all.every(Boolean) ? all.reduce((a, b) => a + b, 0) : null; }, 60);
+  effect(() => { variants(); weigh(); });
   const go = async () => {
     const all = variants();
     if (!all.length) { failed(new Error(t('並べる値を入れてください'))); return; }
@@ -177,6 +179,6 @@ export const openSweep = panel(() => {
     () => (pick[i].v === 'words' ? h('input.text', { type: 'text', placeholder: t('置き換えるもとの言葉'), value: word[i].peek(), oninput: (e) => { word[i].v = e.target.value; } }) : null),
     () => (pick[i].v ? h('input.text', { type: 'text', value: text[i].v, placeholder: axes.find((a) => a[0] === pick[i].v)[2], 'aria-label': t('並べる値'), onchange: (e) => { text[i].v = e.target.value; } }) : null));
   const el = dialog(t('比較表をつくる'), h('div.form', h('p.say', t('いまの設定のうち 1 つか 2 つだけを変えて、まとめて描きます。シードはそろえます。')), axis(0), axis(1),
-    h('p.say', () => { const n = variants().length; const s = total(); return `${t('{n}枚', { n })}${s ? ` ・ ${t('約{x}', { x: duration(s) })}` : ''}`; })), { foot: [button(null, t('キャンセル'), () => el.close()), button('bolt', t('描く'), go, { class: 'btn primary' })] });
+    h('p.say', () => { const n = variants().length; const s = total.v; return `${t('{n}枚', { n })}${s ? ` ・ ${t('約{x}', { x: duration(s) })}` : ''}`; })), { foot: [button(null, t('キャンセル'), () => el.close()), button('bolt', t('描く'), go, { class: 'btn primary' })] });
 });
 document.addEventListener('sweep', () => openSweep());

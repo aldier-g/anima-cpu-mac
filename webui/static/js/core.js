@@ -178,7 +178,7 @@ export function t(text, values) {
 export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 export function duration(s) {
   if (s === null || s === undefined || !isFinite(s)) return '';
-  if (s < 9.95) return t('{n}秒', { n: s.toFixed(1) });
+  if (s < 9.95 && !Number.isInteger(s)) return t('{n}秒', { n: s.toFixed(1) });
   if (s < 90) return t('{n}秒', { n: Math.round(s) });
   const m = Math.floor(s / 60);
   if (m < 60) return t('{m}分{s}秒', { m, s: Math.round(s % 60) });

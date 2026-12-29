@@ -31,7 +31,7 @@ from app import config as cfg
 from app import meta
 from app.engine import Engine
 from app.httpd import HTTPError, Request, Response, Server, event_stream, file_reply, log, reply
-from app.jobs import FIELDS, Queue
+from app.jobs import FIELDS, Queue, normalize
 from app.library import Library
 from app.loras import Loras
 from app.monitor import Monitor
@@ -124,7 +124,7 @@ class App:
         return {"version": self.version, "missing": c.missing(), "models": c.models(), "settings": c.values,
                 "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(),
                 "fields": {k: list(v[1:]) for k, v in FIELDS.items()}, "loras": self.loras.list(), "presets": self.presets,
-                "speed": self.queue.speed.rates, "computer": self.monitor.about(), "fast": c.fast,
+                "computer": self.monitor.about(), "fast": c.fast,
                 "wildcards": self.wildcards(),
                 "home": str(c.home).replace(str(Path.home()), "~", 1)}
 
@@ -322,6 +322,21 @@ class App:
                 raise ValueError("params")
             return reply({"jobs": queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")))})
 
+        @route("POST", "/api/estimate")
+        @checked
+        async def _(req):
+            """How long pictures with these settings would take; null for what is unknown, or not possible."""
+            wanted = (await req.json()).get("params")
+            if not isinstance(wanted, list) or not all(isinstance(p, dict) for p in wanted) or len(wanted) > 1000:
+                raise ValueError("params")
+            pictures = []
+            for raw in wanted:
+                try:
+                    pictures.append(normalize(raw))
+                except ValueError:
+                    pictures.append(None)
+            return reply({"seconds": queue.estimate(pictures)})
+
         @route("POST", "/api/queue")
         @checked
         async def _(req):
@@ -446,7 +461,7 @@ class App:
                 await app.run(app.loras.scan)
                 app.publish("loras", app.loras.list())
             queue.changed()
-            return reply({"settings": config.values, "speed": queue.speed.rates})
+            return reply({"settings": config.values})
 
         @route("POST", "/api/presets")
         async def _(req):

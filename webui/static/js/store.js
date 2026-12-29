@@ -1,5 +1,5 @@
 // What the page knows: the server's state, the pictures, the form. Everything arrives over one event stream.
-import { signal, computed, effect, later, stored, t, untracked } from './core.js';
+import { signal, effect, later, stored, t, untracked } from './core.js';
 
 export const server = signal(null);       // /api/state
 export const settings = signal({});
@@ -10,7 +10,6 @@ export const monitor = signal(null);
 export const history = [];                // of the monitor, for its curve
 export const loras = signal([]);
 export const presets = signal([]);
-export const speed = signal({});
 export const online = signal(true);
 export const scanning = signal(null);
 export const view = signal(stored('view') === 'browse' ? 'browse' : 'draw');
@@ -129,7 +128,7 @@ function open(watching) {
     settings(d) { settings.v = d; },
     scan(d) { scanning.v = d.done < d.total ? d : null; },
     notice(d) { toast(t(d.text)); },
-    done(d) { speed.v = d.speed; },
+    done() { drawn.v++; },
     failed() {}, cancelled() {},
   };
   for (const [name, fn] of Object.entries(handle)) {
@@ -139,7 +138,7 @@ function open(watching) {
 }
 function setQueue(q) {
   queue.v = q;
-  if (q.current) { if (!progress.peek() || progress.peek().id !== q.current.id) progress.v = { ...q.current.progress, at: performance.now() }; } else progress.v = null;
+  progress.v = q.current && { ...q.current.progress, at: performance.now() };
 }
 export function connect() {
   const seen = document.visibilityState === 'visible';
@@ -160,11 +159,10 @@ export async function boot() {
   settings.v = s.settings;
   loras.v = s.loras;
   presets.v = s.presets;
-  speed.v = s.speed;
 }
 export async function change(values) {
   settings.v = { ...settings.peek(), ...values };
-  try { const r = await api('/api/settings', values); settings.v = r.settings; if (r.speed) speed.v = r.speed; } catch (e) { failed(e); await boot(); }
+  try { const r = await api('/api/settings', values); settings.v = r.settings; } catch (e) { failed(e); await boot(); }
 }
 
 // --- the form: what the next picture will be ---
@@ -180,6 +178,7 @@ const kept = stored('form') || {};
 export const form = {};                   // one signal for each setting
 export const count = signal(stored('count') || 1);
 export const endless = signal(false);
+const drawn = signal(0);                  // pictures finished: with every one, the times are known better
 
 export function defaults() {
   const d = {};
@@ -193,6 +192,7 @@ export function openForm() {
   effect(() => { for (const k in form) form[k].v; save(); });
   addEventListener('pagehide', () => save.now());
   effect(() => stored('count', count.v));
+  effect(() => { for (const k of TIMED) form[k].v; settings.v; drawn.v; ask(); });
   server.touch();                         // whoever waits for the form can go on
 }
 export function values() {
@@ -215,33 +215,28 @@ export function replaced(before, text) {
   toast(text, changed && before.prompt ? { label: t('元に戻す'), action: () => { for (const k in before) form[k].v = before[k]; }, ms: 7000 } : {});
 }
 
-// --- how long it will take (the same sums as in jobs.py) ---
-const TWICE = new Set(['heun', 'dpm2', 'dpm++2s_a', 'res_2s']);
-export function firstPass(p) {
+export function firstPass(p) {             // the size of the first of two stages, as in timing.py
   const { width: w, height: hgt } = p;
   if (p.hires === 'off' || p.init || (p.hires === 'auto' && w * hgt < 500000)) return null;
   const r = Math.max(p.hires_ratio, Math.sqrt(250000 / (w * hgt)));
   return r > 0.95 ? null : [Math.round(w * r / 16) * 16, Math.round(hgt * r / 16) * 16];
 }
-export function estimate(p) {
-  const rates = speed.v;
-  if (!rates['']) return null;
-  const s = settings.v;
-  const step = (w, hgt) => ((w * hgt / 1e6) ** 1.17) * (p.cfg > 1 ? 2 : 1) * (TWICE.has(p.sampler) ? 2 : 1) + (s.preview === 'tae' ? 0.27 * w * hgt / 1e6 : 0);
-  const n = p.sigmas ? Math.max(1, p.sigmas.split(',').filter((x) => x.trim()).length - 1) : p.steps;
-  const small = firstPass(p);
-  const units = small ? step(...small) * n + step(p.width, p.height) * p.hires_steps : step(p.width, p.height) * n;
-  const kind = (p.loras.length ? 'L' : '') + (p.ref ? 'R' : '');
-  const rate = rates[kind] || rates[''] * (p.loras.length ? 1.2 : 1) * (p.ref ? 1.25 : 1);
-  const decode = (rates[`decode:${s.decoder}`] || rates[''] * (s.decoder === 'tae' ? 0.28 : 4)) * p.width * p.height / 1e6;
-  return units * rate + decode + 0.15;
+
+// --- how long it will take: the server knows, from the pictures this computer has drawn ---
+export async function estimate(list) {    // seconds for each, null for what is not known yet
+  try { return (await api('/api/estimate', { params: list })).seconds; } catch { return list.map(() => null); }
 }
-export const formTime = computed(() => {
-  if (!server.v || !form.prompt) return null;
+const TIMED = ['width', 'height', 'steps', 'cfg', 'sampler', 'hires', 'hires_steps', 'hires_ratio', 'hires_upscaler', 'loras', 'ref', 'ref_mp', 'init', 'mask', 'sigmas', 'cache'];
+export const formTime = signal(null);     // for one picture as the form is now
+export const effortTimes = signal([]);    // and for each of EFFORTS
+let asked = 0;
+const ask = later(async () => {
+  const mine = ++asked;
   const p = {};
-  for (const k of ['width', 'height', 'steps', 'cfg', 'sampler', 'hires', 'hires_steps', 'hires_ratio', 'loras', 'ref', 'init', 'sigmas']) p[k] = form[k].v;
-  return estimate(p);
-});
+  for (const k of TIMED) p[k] = form[k].peek();
+  const [now, ...others] = await estimate([p, ...EFFORTS.map((e) => ({ ...p, steps: e.steps, hires_steps: e.hires_steps }))]);
+  if (mine === asked) { formTime.v = now; effortTimes.v = others; }
+}, 30);
 
 export async function draw(extra = {}) {
   const body = { params: { ...values(), ...extra.params }, count: extra.count ?? (endless.peek() ? 1 : count.peek()), repeat: extra.repeat ?? endless.peek(), variants: extra.variants };

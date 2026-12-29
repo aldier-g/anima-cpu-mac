@@ -16,11 +16,12 @@ from pathlib import Path
 
 from . import meta
 from .config import Config, version
-from .engine import Cancelled, Engine, EngineError, child_setup, mem_available
+from .engine import LOOK, Cancelled, Engine, EngineError, child_setup, mem_available
 from .httpd import log
 from .library import Library
 from .loras import Loras
 from .thumbs import Thumbs
+from .timing import Clock, Timing, first_pass
 
 SAMPLERS = ("euler", "euler_a", "heun", "dpm2", "dpm++2s_a", "dpm++2m", "dpm++2mv2", "ipndm", "ipndm_v", "lcm",
             "ddim_trailing", "tcd", "res_multistep", "res_2s", "er_sde", "euler_cfg_pp", "euler_a_cfg_pp", "euler_ge",
@@ -46,8 +47,6 @@ FIELDS = {
     "sigmas": (str, "", 0, 400), "sample_args": (str, "", 0, 400),
     "column": (str, "", 0, 200), "line": (str, "", 0, 200),  # its place in a comparison table
 }
-TWICE = {"heun", "dpm2", "dpm++2s_a", "res_2s"}  # samplers that run the model two times a step
-POWER = 1.17  # a step takes megapixels ** POWER
 
 
 def _clean(name: str, value):
@@ -96,17 +95,6 @@ def normalize(raw: dict) -> dict:
     return p
 
 
-def first_pass(p: dict) -> tuple[int, int] | None:
-    """The size of the first of two stages, or None when the picture is drawn in one."""
-    w, h = p["width"], p["height"]
-    if p["hires"] == "off" or p["init"] or (p["hires"] == "auto" and w * h < 500_000):
-        return None
-    ratio = max(p["hires_ratio"], (250_000 / (w * h)) ** 0.5)  # the model draws badly below about 512x512
-    if ratio > 0.95:
-        return None
-    return round(w * ratio / 16) * 16, round(h * ratio / 16) * 16
-
-
 def expand(text: str, rng: random.Random, folder: Path) -> str:
     """{a|b|c} becomes one of them, __name__ a line of wildcards/name.txt."""
     def line(m):
@@ -125,54 +113,6 @@ def expand(text: str, rng: random.Random, folder: Path) -> str:
     return text
 
 
-class Speed:
-    """How long pictures take on this computer, learned from the ones already drawn, for each engine on its own."""
-
-    def __init__(self, library: Library, config: Config):
-        self.library, self.config = library, config
-        self.known = {"bin-lowmem": library.kv("speed", {}), "bin-fast": library.kv("speed:fast", {})}
-
-    @property
-    def rates(self) -> dict:
-        name = self.config.bin.name
-        if name == "bin-fast" and not self.known[name]:  # nothing measured yet: about half the time of the other one
-            return {k: round(v * 0.55, 4) for k, v in self.known["bin-lowmem"].items()}
-        return self.known[name]
-
-    @staticmethod
-    def kind(p: dict) -> str:
-        return ("L" if p["loras"] else "") + ("R" if p["ref"] else "")
-
-    @staticmethod
-    def units(p: dict, preview: str) -> list[float]:
-        """The work of every step, in steps of one megapixel."""
-        def step(w, h):
-            u = (w * h / 1e6) ** POWER * (2 if p["cfg"] > 1 else 1) * (2 if p["sampler"] in TWICE else 1)
-            return u + (0.27 * w * h / 1e6 if preview == "tae" else 0)
-        n = len([x for x in p["sigmas"].split(",") if x.strip()]) - 1 if p["sigmas"] else p["steps"]
-        small = first_pass(p)
-        if small:
-            return [step(*small)] * n + [step(p["width"], p["height"])] * p["hires_steps"]
-        return [step(p["width"], p["height"])] * n
-
-    def rate(self, p: dict) -> float:
-        kind = self.kind(p)
-        if kind in self.rates:
-            return self.rates[kind]
-        return self.rates.get("", 60.0) * (1.2 if p["loras"] else 1) * (1.25 if p["ref"] else 1)
-
-    def decode(self, p: dict, decoder: str) -> float:
-        return self.rates.get("decode:" + decoder, self.rates.get("", 60) * (0.28 if decoder == "tae" else 4)) \
-            * p["width"] * p["height"] / 1e6
-
-    def learn(self, name: str, seconds: float) -> None:
-        engine = self.config.bin.name
-        rates = self.known[engine]
-        old = rates.get(name)
-        rates[name] = round(seconds if old is None else old * 0.6 + seconds * 0.4, 4)
-        self.library.set_kv("speed:fast" if engine == "bin-fast" else "speed", rates)
-
-
 class Job:
     ids = itertools.count(1)
 
@@ -180,29 +120,35 @@ class Job:
         self.id = next(Job.ids)
         self.params, self.batch, self.template, self.repeat = params, batch, template, repeat
         self.cancel = asyncio.Event()
-        self.started = 0.0
-        self.progress = {"id": self.id, "stage": "wait", "pass": 0, "step": 0, "total": 0, "done": 0.0, "left": 0.0,
-                         "elapsed": 0.0, "preview": 0}
+        self.started = self.begun = 0.0
+        self.clock: Clock | None = None  # while it is being drawn
+        self.at = {"stage": "wait", "pass": 0, "passes": 1, "step": 0, "total": 0, "preview": 0}
         self.preview = b""
+
+    def progress(self) -> dict:
+        now = time.monotonic()
+        left = self.clock and self.clock.time(now)
+        return {"id": self.id, **self.at, "elapsed": round(now - self.begun, 2) if self.clock else 0.0,
+                "time": left and [round(x, 2) for x in left], "pace": round(self.clock.pace, 3) if left else 1.0}
 
     def public(self) -> dict:
         p = self.params
         return {"id": self.id, "batch": self.batch, "prompt": p["prompt"][:240], "w": p["width"], "h": p["height"],
-                "seed": p["seed"], "kind": Speed.kind(p), "repeat": self.repeat}
+                "seed": p["seed"], "repeat": self.repeat}
 
 
 class Queue:
     def __init__(self, config: Config, engine: Engine, library: Library, loras: Loras, thumbs: Thumbs, publish):
         self.config, self.engine, self.library, self.loras, self.thumbs = config, engine, library, loras, thumbs
         self.publish = publish
-        self.speed = Speed(library, config)
+        self.timing = Timing(library, config)
         self.waiting: deque[Job] = deque()
         self.current: Job | None = None
         self.paused = False
         self.wake: asyncio.Event | None = None  # made by run(), in the event loop
         self.failures = 0
         self.saving: set[asyncio.Task] = set()
-        self.last_ref = None
+        self.last_ref, self.last_loras = None, []
 
     # --- asking for pictures ---
     def submit(self, raw: dict, count: int = 1, repeat: bool = False, variants: list | None = None, front=False) -> list[int]:
@@ -292,17 +238,32 @@ class Queue:
         self.changed()
 
     def status(self) -> dict:
-        left = sum(self.estimate(j.params) for j in self.waiting) if self.speed.rates else 0
-        return {"paused": self.paused, "current": self.current and {**self.current.public(), "progress": self.current.progress},
+        left = self.estimate(j.params for j in self.waiting)
+        return {"paused": self.paused, "current": self.current and {**self.current.public(), "progress": self.current.progress()},
                 "waiting": [j.public() for j in itertools.islice(self.waiting, 60)], "count": len(self.waiting),
-                "left": round(left, 1)}
+                "left": None if None in left else round(sum(left), 1)}
 
     def changed(self) -> None:
         self.publish("queue", self.status())
 
-    def estimate(self, p: dict) -> float:
+    def estimate(self, pictures) -> list[float | None]:
+        """Seconds for each of these pictures; None where this computer has not shown it yet."""
+        known: dict[str, float | None] = {}  # most differ only in what is drawn
+        out = []
+        for p in pictures:
+            key = p and repr([v for k, v in p.items() if k not in ("prompt", "prefix", "negative", "seed", "column", "line")])
+            if key not in known:
+                seconds = self.timing.total(p, self.tiled(p)) if p else None
+                known[key] = seconds and round(seconds, 2)
+            out.append(known[key])
+        return out
+
+    def tiled(self, p: dict) -> bool:
+        """Whether the picture is converted in pieces: slower, but the full VAE takes 7 GB for every megapixel it writes,
+        and the tiny one 2.3 GB for every megapixel it reads."""
         c = self.config
-        return sum(self.speed.units(p, c["preview"])) * self.speed.rate(p) + self.speed.decode(p, c["decoder"]) + 0.15
+        need = p["width"] * p["height"] / 1e6 * ((2.3 if p["init"] else 0) if c["decoder"] == "tae" else 7.5)
+        return c["tiling"] or bool(need) and need * 1.2 + 1.2 > mem_available() / 1e9 > 0
 
     # --- drawing them ---
     async def run(self) -> None:
@@ -440,9 +401,7 @@ fn main() {{
                 if not mask:
                     raise EngineError("塗った範囲の画像が見つかりません")
                 r["mask_image"] = await self._prepare(mask, p["width"], p["height"], mask=True)
-        # the tiny VAE takes about 2.3 GB for every megapixel it reads, the full one 7 GB for every one it writes
-        need = p["width"] * p["height"] / 1e6 * ((2.3 if p["init"] else 0) if c["decoder"] == "tae" else 7.5)
-        if c["tiling"] or need * 1.2 + 1.2 > mem_available() / 1e9 > 0 and need:
+        if self.tiled(p):
             r["vae_tiling_params"] = {"enabled": True}
         if p["ref"]:
             ref = self.input(c.refs, p["ref"])
@@ -461,53 +420,32 @@ fn main() {{
         return r
 
     async def _draw(self, job: Job) -> None:
-        p, c, speed = job.params, self.config, self.speed
-        begun = time.monotonic()
-        job.started = time.time()
-        units = speed.units(p, c["preview"])
-        rate, decode = speed.rate(p), speed.decode(p, c["decoder"])
+        p, c = job.params, self.config
+        job.started, job.begun = time.time(), time.monotonic()
         snapref = (p["ref_strength"], p["ref_mode"], p["ref_mp"]) if p["ref"] else None
         cold = self.engine.proc is None or self.engine.key != self.engine._key(snapref)
-        first_ref = p["ref"] and self.last_ref != (p["ref"], p["ref_mp"], p["ref_mode"])
-        overhead = 0.15 + ((0.4 if c.bin.name == "bin-fast" else 1.1) if cold else 0) + (0.4 * rate if first_ref else 0)
-        total = overhead + sum(units) * rate + decode
-        steps_1 = len(units) - (p["hires_steps"] if first_pass(p) else 0)
-        known = "" in speed.rates or speed.kind(p) in speed.rates  # the very first picture: nothing to go by yet
-        marks: list[tuple[int, float]] = []  # (steps done, time), to learn the speed
+        ref, loras = (p["ref"], p["ref_mp"], p["ref_mode"]), [x["id"] for x in p["loras"]]
+        clock = job.clock = self.timing.clock(
+            p, job.begun, cold, "" if not p["ref"] else "known" if ref == self.last_ref else "new",
+            loras != ([] if cold else self.last_loras), self.tiled(p))
 
-        def show(stage, passed=0, step=0, count=0, done_units=0.0, after=False, preview=None):
-            """after: the steps are done and the picture is being decoded."""
-            now = time.monotonic() - begun
-            done = overhead + done_units * rate if stage != "load" else 0.0
-            left = max(0.2, (sum(units) - done_units) * rate + decode) if stage != "load" else total
-            if after:
-                done, left = total - decode, decode
-            state = {"id": job.id, "stage": stage, "pass": passed, "step": step, "total": count,
-                     "done": round(min(done / total, 0.99), 4), "left": round(left, 2) if known else None, "elapsed": round(now, 2),
-                     "preview": job.progress["preview"] if preview is None else preview, "passes": 2 if first_pass(p) else 1}
-            if {**state, "elapsed": 0, "left": 0} != {**job.progress, "elapsed": 0, "left": 0}:
-                job.progress = state
-                self.publish("progress", state)
+        def show(stage, passed=0, step=0, count=0, preview=None):
+            at = {"stage": stage, "pass": passed, "passes": len(clock.stages), "step": step, "total": count,
+                  "preview": job.at["preview"] if preview is None else preview}
+            if at != job.at:
+                job.at = at
+                self.publish("progress", job.progress())
 
         def seen(state: dict) -> None:
-            g = state["progress"]
-            stage, passed, step = g["stage"], g["pass"], g["completed"] or 0
             shown = None
             if state.get("preview"):
                 v = state["preview"]
                 shown = v["pass"] * 1000 + v["step"]
-                if shown != job.progress["preview"]:
+                if shown != job.at["preview"]:
                     job.preview = base64.b64decode(v["b64_json"])
-            if stage in ("vae_decode", "encoding"):
-                show("decode", passed, 0, 0, sum(units), True, shown)
-            elif stage in ("sampling", "preparing", "loading") and passed:
-                step = step if stage == "sampling" else 0
-                n = min(len(units), (steps_1 if passed > 1 else 0) + step)
-                if stage == "sampling" and (not marks or marks[-1][0] < n):
-                    marks.append((n, time.monotonic()))
-                elif stage != "sampling" and job.progress["stage"] == "draw":
-                    return  # between two steps
-                show("draw", passed, step, g["total"] if stage == "sampling" else job.progress["total"], sum(units[:n]), False, shown)
+            at = clock.see(state["progress"], time.monotonic() - LOOK / 2)  # it happened since the last look
+            if at:
+                show(*at, shown)
 
         show("load")
         body = await self.request(p)
@@ -516,22 +454,21 @@ fn main() {{
         await self.engine.ensure(snapref)
         if job.cancel.is_set():
             raise Cancelled
-        answer = await self.engine.draw(body, seen, job.cancel)
-        self.last_ref = (p["ref"], p["ref_mp"], p["ref_mode"]) if p["ref"] else self.last_ref
-        seconds = time.monotonic() - begun
-        end = time.monotonic()
-        # learn from the steps between the first and the last mark: loading is not part of them
-        if len(marks) > 1 and p["cache"] == "off":
-            (n0, t0), (n1, t1) = marks[0], marks[-1]
-            speed.learn(speed.kind(p), (t1 - t0) / sum(units[n0:n1]))
-            if marks[-1][0] == len(units):
-                speed.learn("decode:" + c["decoder"], max(0.05, end - t1 - 0.08) / (p["width"] * p["height"] / 1e6))
+        try:
+            answer = await self.engine.draw(body, seen, job.cancel)
+        except Cancelled:
+            clock.learn(time.monotonic(), whole=False)
+            raise
+        self.last_ref, self.last_loras = ref if p["ref"] else self.last_ref, loras
+        seconds = time.monotonic() - job.begun
         data = base64.b64decode(answer["result"]["images"][0]["b64_json"])
         if p["mask"]:
             data = await self._merge(data, body["init_image"], body["mask_image"])
+        end = time.monotonic()
         task = asyncio.ensure_future(self._save(job, data, round(seconds, 2)))  # the next picture need not wait for this
         self.saving.add(task)
         task.add_done_callback(self.saving.discard)
+        clock.learn(end)
 
     async def _save(self, job: Job, data: bytes, seconds: float) -> None:
         c, p = self.config, job.params
@@ -571,7 +508,7 @@ fn main() {{
         except OSError as e:
             self.publish("failed", {"id": job.id, "message": f"画像を保存できませんでした: {e.strerror}", "paused": False, "log": []})
             return
-        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds, "speed": self.speed.rates})
+        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds})
         self.publish("library", {"rev": self.library.rev})
         asyncio.ensure_future(self.thumbs.get(uid, path))
 
