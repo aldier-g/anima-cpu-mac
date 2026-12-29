@@ -21,7 +21,9 @@ export function promptBox({ value, placeholder, label, small = false }) {
   let items = [];
   let at = 0;
   let moved = false;
-  const close = () => { list?.remove(); list = null; items = []; };
+  let composing = false;                   // an IME is converting: its own window is open at the caret
+  let turn = 0;                            // closing also calls off an offer still waiting for the dictionary
+  const close = () => { turn++; list?.remove(); list = null; items = []; };
 
   function token() {
     const end = area.selectionStart;
@@ -55,31 +57,37 @@ export function promptBox({ value, placeholder, label, small = false }) {
     return close();
   }
   async function offer() {
+    if (composing) return close();
     const k = token();
     if (!k || !k.text || (!japanese(k.text) && k.text.length < 2)) return close();
+    const mine = ++turn;
     await loadTags();
+    if (mine !== turn) return null;
     items = suggest(k.text);
     if (!items.length || (items.length === 1 && items[0].tag === k.text.toLowerCase())) return close();
     at = 0;
     moved = japanese(k.text);
-    show(k.start);
+    show(k.start, japanese(k.text));
     return null;
   }
-  function show(index) {
+  function show(index, above) { // above the line for Japanese: IME windows open below it
     if (!list) document.body.append(list = h('div.suggest', { role: 'listbox', onmousedown: (e) => e.preventDefault() }));
     list.replaceChildren(...items.map((item, i) => h('button', { role: 'option', type: 'button', class: i === at ? 'on' : '', 'aria-selected': i === at ? 'true' : 'false', onclick: () => accept(i) },
       h('b', item.tag), h('span', !item.ja.length ? t('よく使う言葉') : lang === 'ja' ? item.ja[0] : ''))));
     const p = caret(area, index);
     list.style.left = `${clamp(p.x, 8, innerWidth - list.offsetWidth - 8)}px`;
-    list.style.top = `${p.y + 6 + list.offsetHeight > innerHeight ? p.y - p.line - list.offsetHeight - 4 : p.y + 6}px`;
+    const over = p.y - p.line - list.offsetHeight - 4;
+    list.style.top = `${(above && over >= 8) || p.y + 6 + list.offsetHeight > innerHeight ? over : p.y + 6}px`;
   }
 
   area.addEventListener('input', () => { value.v = area.value; fit(); offer(); });
+  area.addEventListener('compositionstart', () => { composing = true; close(); });
+  area.addEventListener('compositionend', () => { composing = false; value.v = area.value; fit(); offer(); });
   area.addEventListener('blur', () => setTimeout(close, 120));
   area.addEventListener('scroll', close, { passive: true });
   area.addEventListener('click', close);
   area.addEventListener('keydown', (e) => {
-    if (e.isComposing) return;
+    if (e.isComposing || e.keyCode === 229) return; // 229: Safari sends the confirming Enter after compositionend
     if ((e.ctrlKey || e.metaKey) && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
       e.preventDefault();
       close();
