@@ -170,6 +170,14 @@ completed at that resolution, using less than 1 GiB of workspace in each
 VAE conversion. See [high-resolution TAE](metal-tae-hires.md) for raw
 tensor equality checks, timing and the safety limits.
 
+The optional `ANIMA_METAL_TAE_STEM_ONCE=1` (requires the banded Metal
+encoder) reuses the repeated still-image frame through the first spatial
+and temporal-pair operations, without skipping the temporal MemBlock
+calculations. On A18 Pro, this reduced 1248×1824 encode time by about 20%
+and GPU compute workspace by about 12% in local comparisons, with exact
+F32 latents. See [single-frame stem reuse](metal-tae-stem-once.md).
+The existing default profile is unchanged.
+
 ## Experimental image upscaling
 
 The separate RealESRGAN x4 CLI upscaling path can use Metal row bands for
