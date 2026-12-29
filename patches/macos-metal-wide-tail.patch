@@ -1,0 +1,141 @@
+--- a/src/ggml-metal/kernels/mul_mm.metal
++++ b/src/ggml-metal/kernels/mul_mm.metal
+@@ -369,8 +369,9 @@
+ // Experimental 64x64 tile for exact-multiple Q4_K/Q6_K diffusion GEMMs.
+ // The original 64x32 tile dequantizes A twice for two neighbouring N tiles.
+ // Reuse A over 64 N rows; each simdgroup computes 32x32 rather than 32x16.
+-// Host dispatch only selects this kernel for full tiles, aligned K and batch 1.
+-template<typename block_q, short nl, void (*dequantize_func)(device const block_q *, short, thread half4x4 &)>
++// The original specialization is full-tile only; a separate opt-in tail
++// specialization preserves aligned K, full M tiles and batch 1.
++template<typename block_q, short nl, void (*dequantize_func)(device const block_q *, short, thread half4x4 &), bool TAIL>
+ kernel void kernel_mul_mm_wide(
+         constant ggml_metal_kargs_mul_mm & args,
+         device const char * src0,
+@@ -379,21 +380,27 @@
+         threadgroup  char * shmem [[threadgroup(0)]],
+         uint3  tgpig[[threadgroup_position_in_grid]],
+         ushort tiitg[[thread_index_in_threadgroup]],
+-        ushort sgitg[[simdgroup_index_in_threadgroup]]) {
++        ushort sgitg[[simdgroup_index_in_threadgroup]],
++        ushort lane[[thread_index_in_simdgroup]]) {
+     threadgroup half * sa = (threadgroup half *)(shmem);
+     threadgroup half * sb = (threadgroup half *)(shmem + 4096);
+     constexpr int NR0 = 64, NR1 = 64, NK = 32, NL0 = 2, NL1 = 4;
+     const int r0 = tgpig.y * NR0, r1 = tgpig.x * NR1;
+-    // Uniform across the threadgroup. Belt-and-suspenders guard in case
+-    // a future host dispatch accidentally launches a partial or extra tile.
+-    if (tgpig.z != 0 || r0 + NR0 > args.ne0 || r1 + NR1 > args.ne1) return;
++    // M is still an exact tile multiple. A last partial N tile uses
++    // bounded loads and stores below; the check is threadgroup-uniform.
++    if (tgpig.z != 0 || r0 + NR0 > args.ne0 || r1 >= args.ne1 || (!TAIL && r1 + NR1 > args.ne1)) return;
++    const bool tail = TAIL && r1 + NR1 > args.ne1;
+     const short lr0 = tiitg/NL0, lr1 = tiitg/NL1;
+     const short il0 = tiitg % NL0;
+     short il = il0;
+     device const block_q * x = (device const block_q *)(src0 + args.nb01*(r0 + lr0)) + il0/nl;
+     const short iy = 8*(tiitg % NL1);
+-    device const float * y0 = (device const float *)(src1 + args.nb11*(r1 + lr1) + args.nb10*iy);
+-    device const float * y1 = (device const float *)(src1 + args.nb11*(r1 + lr1 + 32) + args.nb10*iy);
++    // Invalid N rows are independent of valid rows. Clamp them to the last
++    // valid row so even the vector loads in the tail stay in bounds.
++    const int n0 = tail ? min(r1 + lr1, (int)args.ne1 - 1) : r1 + lr1;
++    const int n1 = tail ? min(r1 + lr1 + 32, (int)args.ne1 - 1) : r1 + lr1 + 32;
++    device const float * y0 = (device const float *)(src1 + args.nb11*n0 + args.nb10*iy);
++    device const float * y1 = (device const float *)(src1 + args.nb11*n1 + args.nb10*iy);
+     simdgroup_half8x8 ma[4], mb[4];
+     simdgroup_float8x8 mc[16];
+     FOR_UNROLL (short i = 0; i < 16; i++) {
+@@ -433,14 +440,46 @@
+             lsmb += 8*64;
+         }
+     }
+-    device float * C = (device float *) dst + r0 + 32*(sgitg&1) + (uint64_t)(r1 + 32*(sgitg>>1))*args.ne0;
+-    FOR_UNROLL (short i = 0; i < 16; i++) {
+-        simdgroup_store(mc[i], C + 8*(i%4) + (uint64_t)8*args.ne0*(i/4), args.ne0, 0, false);
++    if (!tail) {
++        device float * C = (device float *) dst + r0 + 32*(sgitg&1) + (uint64_t)(r1 + 32*(sgitg>>1))*args.ne0;
++        FOR_UNROLL (short i = 0; i < 16; i++) {
++            simdgroup_store(mc[i], C + 8*(i%4) + (uint64_t)8*args.ne0*(i/4), args.ne0, 0, false);
++        }
++    } else {
++        // All simdgroups have finished reading A/B before reusing shared
++        // memory. Each simdgroup can have at most one partial 8-row strip:
++        // four 8x8 matrices in a disjoint 32x8 scratch tile (4 KiB total).
++        threadgroup_barrier(mem_flags::mem_threadgroup);
++        threadgroup float * scratch = ((threadgroup float *) shmem) + 256*sgitg;
++        const int group_row = r1 + 32*(sgitg>>1);
++        const int group_col = r0 + 32*(sgitg&1);
++        FOR_UNROLL (short i = 0; i < 16; i++) {
++            const int row = group_row + 8*(i/4);
++            const int col = group_col + 8*(i%4);
++            // Each branch is uniform within its simdgroup.
++            if (row + 8 <= args.ne1) {
++                device float * C = (device float *) dst + col + (uint64_t)row*args.ne0;
++                simdgroup_store(mc[i], C, args.ne0, 0, false);
++            } else if (row < args.ne1) {
++                simdgroup_store(mc[i], scratch + 8*(i%4), 32, 0, false);
++            }
++        }
++        const int rows = clamp((int)args.ne1 - group_row, 0, 32);
++        const int partial = rows % 8;
++        if (partial != 0) {
++            simdgroup_barrier(mem_flags::mem_threadgroup);
++            const int row = group_row + rows - partial;
++            for (int j = 0; j < partial; ++j) {
++                ((device float *) dst)[group_col + lane + (uint64_t)(row + j)*args.ne0] = scratch[32*j + lane];
++            }
++        }
+     }
+ }
+-typedef decltype(kernel_mul_mm_wide<block_q4_K, QK_NL, dequantize_q4_K>) mul_mm_wide_t;
+-template [[host_name("kernel_mul_mm_wide_q4_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q4_K, QK_NL, dequantize_q4_K>;
+-template [[host_name("kernel_mul_mm_wide_q6_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q6_K, QK_NL, dequantize_q6_K>;
++typedef decltype(kernel_mul_mm_wide<block_q4_K, QK_NL, dequantize_q4_K, false>) mul_mm_wide_t;
++template [[host_name("kernel_mul_mm_wide_q4_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q4_K, QK_NL, dequantize_q4_K, false>;
++template [[host_name("kernel_mul_mm_wide_q6_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q6_K, QK_NL, dequantize_q6_K, false>;
++template [[host_name("kernel_mul_mm_wide_tail_q4_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q4_K, QK_NL, dequantize_q4_K, true>;
++template [[host_name("kernel_mul_mm_wide_tail_q6_K_f32")]] kernel mul_mm_wide_t kernel_mul_mm_wide<block_q6_K, QK_NL, dequantize_q6_K, true>;
+ 
+ #endif // GGML_METAL_HAS_TENSOR
+ 
+--- a/src/ggml-metal/ggml-metal-device.cpp
++++ b/src/ggml-metal/ggml-metal-device.cpp
+@@ -990,27 +990,33 @@
+ 
+     const auto * props = ggml_metal_device_get_props(ggml_metal_library_get_device(lib));
+     const char * wide_env = std::getenv("ANIMA_METAL_WIDE_MM");
++    const char * tail_env = std::getenv("ANIMA_METAL_WIDE_MM_TAIL");
++    const bool wide_tail = tail_env && std::strcmp(tail_env, "1") == 0;
+     // Explicit opt-in; keep checking the setting so the same process can A/B test.
+     // A18 Pro is the validated device; other pre-tensor Apple GPUs are experimental.
+     const bool wide = !has_tensor && props->has_simdgroup_mm && props->max_theadgroup_memory_size >= 8192 &&
+         wide_env != nullptr && std::strcmp(wide_env, "1") == 0 &&
+         (tsrc0 == GGML_TYPE_Q4_K || tsrc0 == GGML_TYPE_Q6_K) && tsrc1 == GGML_TYPE_F32 &&
+         !bc_inp && op->src[0]->ne[0] % ggml_blck_size(tsrc0) == 0 &&
+-        op->ne[0] % 64 == 0 && op->ne[1] >= 512 && op->ne[1] % 64 == 0 &&
++        op->ne[0] % 64 == 0 && op->ne[1] >= 512 && (op->ne[1] % 64 == 0 || wide_tail) &&
+         ne12 == 1 && ne13 == 1 && op->src[0]->ne[2] == 1 && op->src[0]->ne[3] == 1 &&
+         ggml_is_contiguous(op) && ggml_is_contiguous(op->src[0]) &&
+         op->src[1]->nb[0] == sizeof(float) && op->src[1]->nb[1] % 16 == 0 &&
+         op->src[1]->data != nullptr && reinterpret_cast<uintptr_t>(op->src[1]->data) % 16 == 0;
+-    snprintf(base, 256, wide ? "kernel_mul_mm_wide_%s_%s" : "kernel_mul_mm_%s_%s", ggml_type_name(tsrc0), ggml_type_name(tsrc1));
++    const bool tail_selected = wide && op->ne[1] % 64 != 0;
++    const bool pipeline_bc_out = bc_out || tail_selected;
++    snprintf(base, 256, tail_selected ? "kernel_mul_mm_wide_tail_%s_%s" :
++                        wide ? "kernel_mul_mm_wide_%s_%s" : "kernel_mul_mm_%s_%s",
++             ggml_type_name(tsrc0), ggml_type_name(tsrc1));
+     snprintf(name, 256, "%s_bci=%d_bco=%d_ne12=%d_ne13=%d_r2=%d_r3=%d",
+-             base, bc_inp, bc_out, ne12, ne13, r2, r3);
++             base, bc_inp, pipeline_bc_out, ne12, ne13, r2, r3);
+ 
+     ggml_metal_pipeline_with_params res = ggml_metal_library_get_pipeline(lib, name);
+     if (!res.pipeline) {
+         ggml_metal_cv_t cv = ggml_metal_cv_init();
+ 
+         ggml_metal_cv_set_bool(cv, bc_inp, FC_MUL_MM + 0);
+-        ggml_metal_cv_set_bool(cv, bc_out, FC_MUL_MM + 1);
++        ggml_metal_cv_set_bool(cv, pipeline_bc_out, FC_MUL_MM + 1);
+         ggml_metal_cv_set_int16(cv, ne12,  FC_MUL_MM + 2);
+         ggml_metal_cv_set_int16(cv, ne13,  FC_MUL_MM + 3);
+         ggml_metal_cv_set_int16(cv, r2,    FC_MUL_MM + 4);
