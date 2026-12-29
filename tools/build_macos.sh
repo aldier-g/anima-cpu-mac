@@ -32,6 +32,7 @@ for patch in anima_lowmem tae_skip_frames modulate_simd; do git -C "$WORK/src" a
 git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_attention.patch"
 for patch in snapref_cache tae_bands trim_text; do git -C "$WORK/src" apply "$ROOT/patches/$patch.patch"; done
 git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_cpu_opt.patch"
+git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-wide-mm.patch"
 git -C "$WORK/src" apply "$ROOT/patches/macos-metal.patch"
 "$CMAKE" -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DSD_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
