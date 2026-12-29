@@ -30,7 +30,7 @@ export function composer() {
           h('span.fill'),
           () => (form.prompt.v ? iconButton('x', t('消す'), () => { const was = values(); form.prompt.v = ''; prompt.focus(); replaced(was, t('プロンプトを消しました')); }, { class: 'ib tiny' }) : null))),
       h('div.tools',
-        button('tag', t('束/タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
+        button('tag', t('セット/タグ'), (e) => openTags(e.currentTarget), { title: t('日本語のタグ一覧から選ぶ') }),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
         button('clock', t('履歴'), (e) => openHistory(e.currentTarget), { title: t('使ったプロンプトから選ぶ') }),
         button('folder', t('プリセット'), (e) => openPresets(e.currentTarget), { title: t('設定をまとめて保存・呼び出し') })),

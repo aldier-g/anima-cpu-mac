@@ -180,7 +180,7 @@ function replaceSignature(text, tag) {
   if (!HAIRSTYLE.has(tag)) return text;
   const list = words(text);
   const remove = new Set();
-  for (const item of tags.groups.find((g) => g.name === 'キャラ束')?.list || []) {
+  for (const item of tags.groups.find((g) => g.name === 'キャラセット')?.list || []) {
     if (!hasTag(list, item.tag)) continue;
     for (const part of words(item.tag)) {
       if (part !== tag && SIGNATURE.has(part)) remove.add(part);

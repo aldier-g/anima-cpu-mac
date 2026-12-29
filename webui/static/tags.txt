@@ -672,11 +672,11 @@ coffee|コーヒー
 tea|紅茶,お茶
 bubble tea|タピオカ
 
-# キャラ束
+# キャラセット
 black hair, blue eyes, wavy hair|黒髪のウェーブ
 brown hair, green eyes, high ponytail|茶髪のポニーテール
 
-# 衣装束
+# 衣装セット
 down jacket, scarf, gloves, boots|冬服,ふゆふく
 school uniform, white shirt, pleated skirt, loafers|制服,せいふく
 hoodie, jeans, sneakers|パーカー,ぱーかー

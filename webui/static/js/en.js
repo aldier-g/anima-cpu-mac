@@ -1,7 +1,7 @@
 // English texts, by their Japanese original. Loaded only when the page is shown in English.
 export default {
   // tag groups
-  '束/タグ': 'Sets/Tags', キャラ束: 'Characters', 衣装束: 'Outfits', '{n}件': '{n} tags',
+  'セット/タグ': 'Sets/Tags', キャラセット: 'Characters', 衣装セット: 'Outfits', '{n}件': '{n} tags',
   人物: 'People', 髪型: 'Hairstyle', 髪の色: 'Hair colour', 目: 'Eyes', 表情: 'Expression', 構図: 'Framing', ポーズ: 'Pose', 服装: 'Clothes', 小物: 'Objects', '光・天気': 'Light, weather', 画風: 'Style', '生き物・食べ物': 'Animals, food',
   // numbers and times
   ' からの週': ' (week)', '0 で自動(このパソコンでは {n} 個)。論理コアすべてを使うと、かえって遅くなります': '0: automatic ({n} on this computer). Using every logical core makes it slower, not faster',
