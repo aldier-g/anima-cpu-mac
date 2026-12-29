@@ -10,6 +10,7 @@ import argparse
 import asyncio
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -491,11 +492,20 @@ async def main() -> None:
     ap.add_argument("--no-open", action="store_true", help="do not open the browser")
     ap.add_argument("--home", default=os.environ.get("ANIMA_HOME") or "~/anima", help="where install.sh put everything (default: ~/anima)")
     args = ap.parse_args()
+    bind_ip = os.environ.get("ANIMA_LAN_BIND") if args.lan else None
+    if bind_ip:
+        try:
+            address = ipaddress.IPv4Address(bind_ip)
+            if address.is_unspecified or address.is_loopback or address.is_multicast:
+                raise ValueError("expected a non-loopback interface address")
+            bind_ip = str(address)
+        except ValueError as exc:
+            ap.error(f"invalid ANIMA_LAN_BIND: {exc}")
     home = Path(args.home).expanduser()
     if not home.is_dir():
         sys.exit(f"anima-cpu WebUI: {home} がありません。先に install.sh を実行してください / run install.sh first")
     (home / "webui").mkdir(exist_ok=True)
-    can_open = not args.no_open and bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
+    can_open = not args.no_open and bool(sys.platform == "darwin" or os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     lock = open(home / "webui" / "lock", "a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -519,7 +529,9 @@ async def main() -> None:
     server = None
     for port in range(args.port, args.port + 20):
         try:
-            server = await app.server.listen("0.0.0.0" if args.lan else "127.0.0.1", port)
+            # Allow LAN access only on the selected interface, if specified.
+            bind_host = (["127.0.0.1", bind_ip] if bind_ip else "0.0.0.0") if args.lan else "127.0.0.1"
+            server = await app.server.listen(bind_host, port)
             break
         except OSError:
             continue
@@ -531,7 +543,7 @@ async def main() -> None:
     lock.flush()
     log(f"anima-cpu v{app.version} WebUI: {url}")
     if args.lan:
-        log(f"  ほかの端末から / other devices: http://{lan_address()}:{port}/?token={token}")
+        log(f"  ほかの端末から / other devices: http://{bind_ip or lan_address()}:{port}/?token={token}")
     missing = app.config.missing()
     if missing:
         log("  足りないもの / missing (run install.sh): " + ", ".join(missing))

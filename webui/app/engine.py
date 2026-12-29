@@ -18,7 +18,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .config import Config
+from .config import APPLE_SILICON, Config
 from .httpd import log
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -111,6 +111,11 @@ class Engine:
             env["SD_ANIMA_TRIM_TEXT"] = "0"
         args = ["--diffusion-model", c["model"], "--llm", "qwen3-q4.gguf", "--vae", "vae.safetensors",
                 "--lora-model-dir", "loras", "--mmap", "--attn-type", "flash"]
+        # Aligned mmap weights allow the tiny VAE to decode correctly on Metal.
+        # Keep the full VAE's prior CPU path (higher memory use) and a fallback.
+        if APPLE_SILICON:
+            if c["decoder"] != "tae" or os.environ.get("ANIMA_VAE_CPU") == "1":
+                args += ["--backend", "vae=cpu"]
         if c["decoder"] == "tae":
             args += ["--taesd", "taew.safetensors"]
         if c["threads"]:

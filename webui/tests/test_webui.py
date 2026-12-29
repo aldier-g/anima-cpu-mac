@@ -13,13 +13,14 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402  (also puts tools/ on the path)
 import convert_lora  # noqa: E402
-from app import meta  # noqa: E402
+from app import meta, engine  # noqa: E402
 from app.jobs import FIELDS, expand, first_pass, normalize  # noqa: E402
 from app.timing import Timing, left  # noqa: E402
 
@@ -58,6 +59,20 @@ class Folder(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+
+class MetalEngine(Folder):
+    def test_tiny_vae_uses_metal_and_has_cpu_fallback(self):
+        cfg = server.cfg.Config(self.dir)
+        with patch.object(engine, "APPLE_SILICON", True), patch.dict(os.environ, {"ANIMA_VAE_CPU": "0"}):
+            e = engine.Engine(cfg, lambda: None)
+            self.assertNotIn("--backend", e._key(None)[0])
+            self.assertIn("--taesd", e._key(None)[0])
+            cfg.values["decoder"] = "vae"
+            self.assertIn("vae=cpu", e._key(None)[0])
+            cfg.values["decoder"] = "tae"
+            with patch.dict(os.environ, {"ANIMA_VAE_CPU": "1"}):
+                self.assertIn("vae=cpu", e._key(None)[0])
 
 
 class ConvertLora(Folder):

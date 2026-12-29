@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import re
 import sys
 import tempfile
@@ -11,6 +12,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 STATIC = REPO / "webui" / "static"
 sys.path.insert(0, str(REPO / "tools"))  # convert_lora.py is shared with the command line
+
+APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
 
 DEFAULTS = {
     # engine

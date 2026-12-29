@@ -128,7 +128,7 @@ class Server:
             return fn
         return add
 
-    async def listen(self, host: str, port: int):
+    async def listen(self, host: str | list[str], port: int):
         return await asyncio.start_server(self._client, host, port, limit=1 << 20, backlog=128)
 
     # --- one connection ---

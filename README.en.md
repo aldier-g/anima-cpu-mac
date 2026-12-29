@@ -1,5 +1,17 @@
 # anima-cpu
 
+## Apple Silicon / Metal port (experimental)
+
+Native ARM64 build with Metal GPU and the existing WebUI, tested on an 8 GB MacBook Neo (A18 Pro).
+
+- `bash install-macos.sh` to build and download checksum-pinned models.
+- `bash webui.sh` to launch.
+- 512×512 / 4 steps, CPU-to-Metal VAE experiment: 23.52 s → 17.75 s (CLI, one run each).
+- See the [macOS guide](docs/macos.md) for reproducible benchmarks, LAN setup, scope, and limitations.
+
+Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu), with thanks. Other Mac configurations, SnapRef/LoRA and two-stage generation remain unverified here.
+
+
 [日本語](README.md) | English
 
 **Version: v1.3** ([changes](#changes); not related to the number of the model, Anima Turbo v1.1)

@@ -1,5 +1,17 @@
 # anima-cpu
 
+## Apple Silicon / Metal 版（実験的）
+
+このフォークは Apple Silicon でネイティブ ARM64 ビルドし、Metal GPU と既存 WebUI を使えるようにしたものです。MacBook Neo（A18 Pro / 8GB）で通常生成を実測しました。
+
+- `bash install-macos.sh` でビルド・モデル取得（Linux用の `install.sh` とは別）
+- `bash webui.sh` で起動
+- 512×512・4ステップ、VAEの修正前後で 23.52秒 → 17.75秒（同一機種のCLI実測、各1回）
+- 検証済み範囲、再現手順、LAN接続、留意事項は [macOS版ガイド](docs/macos.md) を参照
+
+[robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) と [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) の派生です。元作者に感謝します。Mシリーズ、SnapRef/LoRA、二段階生成はこのMac版では未検証です。
+
+
 日本語 | [English](README.en.md)
 
 **バージョン: v1.3**（[変更履歴](#変更履歴)。モデルの Anima Turbo v1.1 とは別の番号）

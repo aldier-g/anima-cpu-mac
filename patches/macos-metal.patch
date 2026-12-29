@@ -1,0 +1,76 @@
+--- a/src/model/diffusion/anima_snapref.hpp
++++ b/src/model/diffusion/anima_snapref.hpp
+@@ -24,7 +24,7 @@
+ #include <string>
+ #include <vector>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+@@ -101,7 +101,7 @@
+         ~SnapRefFile() {
+             if (buffer_) ggml_backend_buffer_free(buffer_);
+             if (ctx_) ggml_free(ctx_);
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             if (map_) munmap(map_, size_);
+ #endif
+         }
+@@ -115,7 +115,7 @@
+ 
+         bool open(const std::string& path, const std::string& id, const std::string& name, int layers, int64_t dim, int64_t len,
+                   std::map<std::string, ggml_tensor*>& out) {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             const size_t part = size_t(dim * len) * sizeof(ggml_fp16_t);
+             const size_t want = HEADER + part * 2 * size_t(layers);
+             const int fd      = ::open(path.c_str(), O_RDONLY);
+@@ -154,7 +154,7 @@
+         // Written under another name first, so that an interrupted run never leaves a broken file.
+         template <typename Get>
+         static bool save(const std::string& path, const std::string& id, int layers, int64_t dim, int64_t len, Get get) {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             const std::string tmp = path + ".tmp" + std::to_string(getpid());
+             FILE* f               = fopen(tmp.c_str(), "wb");
+             if (!f) return false;
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -1105,6 +1105,15 @@
+                 break;
+             }
+             uint8_t* mmap_data = static_cast<uint8_t*>(ggml_backend_buffer_get_base(buf_mmap));
++            // GPU kernels can rely on backend buffer alignment. Safetensors
++            // permits unaligned tensor offsets; copy those tensors through the
++            // normal loading path rather than aliasing the mapped file.
++            if (device != nullptr) {
++                const size_t alignment = ggml_backend_buffer_get_alignment(buf_mmap);
++                if (alignment > 1 && reinterpret_cast<uintptr_t>(mmap_data + tensor_offset) % alignment != 0) {
++                    continue;
++                }
++            }
+             dst_tensor->buffer = buf_mmap;
+             dst_tensor->data   = mmap_data + tensor_offset;
+ 
+@@ -1449,6 +1458,7 @@
+             });
+         }
+ 
++        int progress_wait_ms = 1;
+         while (log_progress) {
+             size_t current_idx = tensor_idx.load();
+             if (current_idx >= tensors_to_process.size() || failed) {
+@@ -1460,7 +1470,10 @@
+                                   static_cast<int>(total_tensors_to_process),
+                                   bytes_processed.load(),
+                                   elapsed_seconds);
+-            std::this_thread::sleep_for(std::chrono::milliseconds(total_tensors_to_process <= 4 ? 10 : 200));
++            // The v1.3 fast loader checks early, since mapped weights are
++            // often ready immediately; back off for slower reads.
++            std::this_thread::sleep_for(std::chrono::milliseconds(progress_wait_ms));
++            progress_wait_ms = std::min(progress_wait_ms * 2, total_tensors_to_process <= 4 ? 10 : 200);
+         }
+ 
+         for (auto& w : workers) {
