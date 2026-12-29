@@ -18,10 +18,24 @@ The browser opens `http://127.0.0.1:7860/`. You need Python 3.9 or later and a r
 | Option | Meaning |
 |---|---|
 | `--port N` | another port (the next free one is used when it is taken) |
-| `--lan` | reachable from phones and other devices in the same network, at the address with a key that is printed at the start |
+| `--lan` | reachable from phones and other devices in the same network ([below](#from-other-devices)) |
 | `--no-open` | do not open the browser |
 | `--home DIR` | where `install.sh` put everything (`~/anima`, or `ANIMA_HOME`) |
 | `--allow-host NAME` | also answer to another host name, such as that of a reverse proxy |
+
+## From other devices
+
+```sh
+bash ~/anima-cpu/webui.sh --lan
+```
+
+1. Open the address printed after "other devices" at the start (`http://…:7860/?token=…`) on a computer or phone in the same network.
+2. The device remembers the key: from then on, `http://…:7860/` is enough. The key stays the same when the WebUI is started again.
+
+- What follows `?token=` is the key. Whoever knows it can draw, and see and delete the pictures. To change it, stop the WebUI and delete `~/anima/webui/token`; the next start with `--lan` makes a new one.
+- The connection is not encrypted. Use it in networks you trust, and do not open it to the internet. From elsewhere, a VPN is the safe way: with Tailscale, for example, put the VPN address or name of the computer that runs the WebUI in place of the address in the URL.
+- If the page does not open, see whether a firewall closes port 7860.
+- Copying a picture to the clipboard is something browsers do not allow on unencrypted pages, so it does not work on other devices. Saving does.
 
 ## Draw
 
