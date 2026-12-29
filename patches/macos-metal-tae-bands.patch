@@ -36,18 +36,19 @@
          t_upscale = 1;
          if (is_wide) {
              channels[0] = 1024;
-@@ -541,6 +545,10 @@
+@@ -541,6 +545,11 @@
      }
  
      ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
 +        // Experimental Metal banding is restricted to ordinary Anima image decoding.
 +        const bool metal_allowed = metal_anima_bands && !is_wide && z->ne[3] == 1 &&
 +                                   !ctx->circular_x_enabled && !ctx->conv2d_direct_enabled &&
-+                                   z->ne[0] <= 96 && z->ne[1] <= 96;
++                                   z->ne[0] > 0 && z->ne[1] > 0 &&
++                                   z->ne[0] <= 152 && z->ne[1] <= 152 && z->ne[0] * z->ne[1] <= 104 * 152;
          auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["1"]);
  
          // Clamp()
-@@ -586,7 +594,7 @@
+@@ -586,7 +595,7 @@
                      }
                      return std::dynamic_pointer_cast<MemBlock>(block)->forward(ctx, in[0], in[1]);
                  };
@@ -56,7 +57,7 @@
                      ggml_tensor* past = nullptr;
                      if (first > h_first) {
                          past    = ggml_ext_slice(ctx, h, 3, first - h_first - 1, first - h_first, false);
-@@ -594,7 +602,7 @@
+@@ -594,7 +603,7 @@
                          h_first = first;
                      }
                      const int64_t cost = 9 * 2 * h->ne[2] * h->ne[0] * 2;  // F16 im2col of x and past, 3x3
@@ -65,7 +66,7 @@
                      continue;
                  }
                  ggml_tensor* mem;
-@@ -617,7 +625,7 @@
+@@ -617,7 +626,7 @@
              const int skip  = grow_skip[i];
              // the last stage goes on to the picture in the same bands: 2 output rows of reach, 1 input row
              const int64_t cost = 9 * h->ne[2] * (2 * h->ne[0]) * 2 * std::max<int64_t>(1, h->ne[3] * grow->get_stride() - skip) * 2;
@@ -74,7 +75,7 @@
                  auto y = ggml_upscale(ctx->ggml_ctx, in[0], 2, GGML_SCALE_MODE_NEAREST);
                  y      = drop_frames(grow->forward(ctx, y), skip);
                  y      = conv->forward(ctx, y);
-@@ -668,7 +676,7 @@
+@@ -668,7 +677,7 @@
              patch          = 2;
              time_downscale = {true, true, false};
          }

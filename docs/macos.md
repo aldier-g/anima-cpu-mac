@@ -91,5 +91,6 @@ Normal images were visually inspected as well. A separate clean rebuild from the
 
 Tested: native build, local WebUI, authenticated home-LAN access, standard 512×512 generation,
 TAE decode up to 1024×1024. The last is **decode-only**, not a 1024×1024 generation benchmark.
-Full-size image generation, two-stage upscale, SnapRef, LoRA and other Mac configurations need
-separate testing. No claim is made to be the fastest Mac implementation.
+The fixed 832×1216 two-stage TAE profile is now tested in the experimental
+integration branch; see [the upstream-settings benchmark](macos-upstream-profile.md).
+SnapRef, LoRA and other Mac configurations need separate testing. No claim is made to be the fastest Mac implementation.
