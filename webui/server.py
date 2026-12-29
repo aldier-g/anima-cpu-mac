@@ -124,8 +124,7 @@ class App:
         return {"version": self.version, "missing": c.missing(), "models": c.models(), "settings": c.values,
                 "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(),
                 "fields": {k: list(v[1:]) for k, v in FIELDS.items()}, "loras": self.loras.list(), "presets": self.presets,
-                "computer": self.monitor.about(), "fast": c.fast,
-                "wildcards": self.wildcards(),
+                "computer": self.monitor.about(), "wildcards": self.wildcards(),
                 "home": str(c.home).replace(str(Path.home()), "~", 1)}
 
     def wildcards(self) -> list[str]:
@@ -547,15 +546,17 @@ async def main() -> None:
     await stop.wait()
     log("終了します / stopping")
     server.close()
-    for task in (worker, first, app._watching, app._sampling):
-        if task:
-            task.cancel()
-    for s in list(app.streams):
-        s.closed.set()
+    worker.cancel()
     if app.queue.saving:
         await asyncio.wait(app.queue.saving, timeout=5)
     await app.engine.close()
+    rest = asyncio.all_tasks() - {asyncio.current_task()}
+    for task in rest:
+        task.cancel()
+    left = (await asyncio.wait(rest, timeout=2))[1] if rest else ()
     app.library.close()
+    if left:  # a program was just being started, and asyncio would wait for its end forever (Python 3.11 to 3.13)
+        os._exit(0)
 
 
 if __name__ == "__main__":

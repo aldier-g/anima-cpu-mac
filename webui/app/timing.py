@@ -60,7 +60,7 @@ class Timing:
 
     def setup(self) -> list:
         c = self.config
-        return [c.bin.name, *(c[k] for k in ("model", "threads", "lowmem", "ram_mb", "bf16", "trim_text"))]
+        return [c.release, *(c[k] for k in ("model", "threads", "lowmem", "ram_mb", "bf16", "trim_text"))]
 
     def _near(self, part: str, kind: list, size: float) -> list[tuple[float, list]]:
         """The measurements that say something about this one, each with how far off it may be (as a share)."""

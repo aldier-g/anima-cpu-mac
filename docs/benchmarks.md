@@ -348,9 +348,9 @@ Fresh install of `install.sh --snapref` into an isolated directory succeeded (ex
 
 All three pairs matched in composition with no breakdown (see `docs/images/muse_v11_vs_v12_832x1216.jpg`); SnapRef cache miss and hit runs produced byte-identical images. Removing `--vae-tiling` changes the reference VAE latent, so a v1.1 tiled SnapRef cache is recreated once under v1.2. On a separate Muse host with Intel Xeon Platinum 8321HC (`libggml-cpu-cooperlake.so`, AVX-512 BF16), two-stage 832×1216 (383.9 s), character LoRA (211.3 s), and SnapRef first/second runs (285.8 s / 221.7 s, byte-identical) all completed cleanly.
 
-## The fast engine (`bin-fast/`, 2026-12-29)
+## The fast engine (2026-12-29)
 
-`tools/build_fast.sh` builds it from the source of the release (commit `007deba`, the same two `ggml` patches), `patches/fast_ggml.patch` and `patches/fast_engine.patch`. The aim was speed without any change to the image: every sum is formed and rounded in the order of the released code.
+Part of the released sd-cli since v1.3 (`anima-lowmem-7`). This section was measured by robustonian before that, except for the times on Muse and the check of `sapphirerapids`: "released" is v1.2 (`anima-lowmem-6`), "fast" the same source (commit `007deba`, the same two `ggml` patches) with `patches/fast_ggml.patch` and `patches/fast_engine.patch`, built for the CPU at hand by a script (`tools/build_fast.sh`, removed in v1.3). The aim was speed without any change to the image: every sum is formed and rounded in the order of the released code.
 
 AMD Ryzen AI Max+ 395 (Zen 5, 16 cores, 512-bit data paths, libggml-cpu for `zen4`), 128 GB, Ubuntu 24.04, GCC 13.3, the published Q4_K_M. This computer is limited by power, not by its clock: set to 54 W it draws about 80 W for the first 2 to 3 s and 54 W from then on. So what counts is the work per operation, and images drawn one right after the other take about 10 % longer than after a rest.
 
@@ -415,12 +415,13 @@ With the text prompt alone, 98 % of the time of the graphs is now spent in these
 Compared by pixel (PNG files differ, as they are compressed differently), seed 7, mostly small sizes:
 
 - 55 combinations: sizes from 176×704 to 640×208 with odd numbers of tokens, 1 to 9 steps, CFG 1 / 3 / 4, short, long, weighted and Japanese prompts, two stages, LoRAs of rank 4 to 128 in three types and two at once, img2img, the full VAE, tiles, bands of 8 MB and none, blocks streamed from the disk, each `SD_` switch of the release, 1 / 2 / 3 / 7 / 32 threads, and SnapRef with references of odd sizes, two references, four LoRA types, another strength and mode, CFG and two stages. All identical, as was one image of 2048×2048.
-- Built with the options of the release, which makes a library for every kind of CPU: each of the 13 from `x64` to `zen4`, run on this CPU, draws the same image as the released library of that name, and faster (those with AVX2 and later also with SnapRef, six of them with a LoRA). So the two patches could go into the release itself, for machines that cannot build. Only `sapphirerapids`, which needs AMX, could not be run here.
+- Built with the options of the release, which makes a library for every kind of CPU: each of the 13 from `x64` to `zen4`, run on this CPU, draws the same image as the released library of that name, and faster (those with AVX2 and later also with SnapRef, six of them with a LoRA). So the two patches could go into the release itself, for machines that cannot build. The 14th, `sapphirerapids`, needs AMX and could not be run on this CPU; it was checked later, see the next item.
+- The `sapphirerapids` library, on a Xeon with AMX, with the zip of the release (`anima-lowmem-7`, SHA256 `2b862e82…`): 832×1216 with the text prompt alone, a character LoRA and SnapRef, all three identical to v1.2 to the last pixel. Times, one run each: 96.1 → 65.7 s, 108.5 → 85.2 s and 144.2 → 91.8 s (32 %, 21 % and 36 % less).
 - 18 kinds of images with `sd-server` (also other samplers, the step-skipping `--cache-mode`s, painted areas), and images after a cancelled one: identical.
 - The tokenizer: 4.45 million comparisons with the old one, no difference.
 - Built with GCC 11.4 (Ubuntu 22.04), 12.2 (Debian 12), 13.3 (Ubuntu 24.04), 14.2 (Debian 13) and 15.3 (Fedora 43), six kinds of images each (one and two stages, CFG 3, LoRA, SnapRef, img2img): identical to the released engine on the same system. With glibc 2.41 and later both engines draw slightly different details than with 2.39, because its mathematical functions round differently.
-- Built in virtual machines (KVM on the CPU above) that present themselves as `EPYC-Genoa`, `Cooperlake`, `Icelake-Server` and `Cascadelake-Server`, three images with `sd-server` each: identical to the released engine, which takes another library on each of them. As `EPYC-Milan`, without AVX-512, nothing is built, and a `bin-fast/` copied there ends with `failed to initialize backend`.
+- Built in virtual machines (KVM on the CPU above) that present themselves as `EPYC-Genoa`, `Cooperlake`, `Icelake-Server` and `Cascadelake-Server`, three images with `sd-server` each: identical to the released engine, which takes another library on each of them. As `EPYC-Milan`, without AVX-512, the script built nothing.
 
-`build_fast.sh` compares one image at the end. Another compiler may order additions differently, which moves details as in the sections above without lowering the quality; the script says so when it happens.
+Another compiler may order additions differently, which moves details as in the sections above without lowering the quality.
 
-Not tried: machines other than this one and Muse's, other compilers than GCC, the `sapphirerapids` library (needs AMX).
+Not tried: machines other than those named here and in README.md, other compilers than GCC.

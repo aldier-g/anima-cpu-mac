@@ -1,7 +1,8 @@
 """Runs sd-server, the drawing engine, only while there is something to draw, and talks to it over a private socket.
 
 sd-server keeps the model loaded between pictures, which sd-cli cannot. It is started for the first picture, restarted
-when a setting it only reads at start changes, and stopped after a while without work so that the memory is free again.
+when a setting it only reads at start changes or install.sh has put another release in place, and stopped after a while
+without work so that the memory is free again.
 """
 from __future__ import annotations
 
@@ -118,7 +119,7 @@ class Engine:
             strength, mode, mp = snapref
             args += ["--snapref", c.snapref.name, "--snapref-strength", str(strength), "--snapref-mode", mode,
                      "--snapref-mp", str(mp)]
-        return tuple(args), tuple(sorted(env.items())), c["nice"], str(c.bin)
+        return tuple(args), tuple(sorted(env.items())), c["nice"], c.release
 
     async def ensure(self, snapref: tuple | None) -> None:
         """Have an engine running with the settings of the next picture."""
@@ -129,11 +130,11 @@ class Engine:
         await self.stop()
         self._set("starting")
         (self.config.refs / "cache").mkdir(parents=True, exist_ok=True)
-        args, env, nice, folder = key
+        args, env, nice, _ = key
         self.lines.clear()
         self.key = key
         self.proc = await asyncio.create_subprocess_exec(
-            f"{folder}/sd-server", "--listen-ip", self.socket, "--output-dir", str(self.dir),
+            str(self.config.bin / "sd-server"), "--listen-ip", self.socket, "--output-dir", str(self.dir),
             "--dgl-dir", str(self.dir), "--no-media-view", "--completed-ttl-seconds", "60", *args,
             cwd=self.config.home, env={**os.environ, **dict(env)}, stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, preexec_fn=child_setup(nice))

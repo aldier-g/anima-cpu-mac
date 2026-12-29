@@ -4,6 +4,7 @@
 usage: python3 webui/tests/test_webui.py
 """
 import asyncio
+import base64
 import json
 import os
 import random
@@ -201,6 +202,21 @@ class Library(Folder):
         self.lib.scan(full=False)
         self.assertEqual((self.lib.rows(rev)["gone"], len(self.rows())), ([uid], 1))
 
+    def test_a_copy_without_dates_keeps_favourites(self):
+        path = self.put("a.png")
+        self.lib.scan()
+        old = self.rows()["a.png"]
+        self.lib.set_fav([old["uid"]], True)
+        album = self.lib.album("create", [old["uid"]], name="x")
+        os.utime(path, ns=(2 * 10 ** 18, 2 * 10 ** 18))  # as after cp -r
+        self.assertEqual((self.lib.scan(), self.lib.scan()), (1, 0))
+        new = self.rows()["a.png"]
+        self.assertEqual((new["uid"], new["fav"], new["created"], new["albums"]), (old["uid"], 1, old["created"], [album]))
+        self.put("a.png", prompt="another picture")
+        self.lib.scan()
+        new = self.rows()["another picture"]
+        self.assertEqual((new["uid"] == old["uid"], new["fav"], new["albums"]), (False, 0, 0))
+
     def test_quick_scan_sees_new_and_deleted_folders(self):
         self.put("a.png")
         self.assertEqual((self.lib.scan(), self.lib.scan(full=False)), (1, 0))
@@ -370,54 +386,78 @@ class Http(Folder):
         self.assertEqual((self.dir / "refs" / name).read_bytes(), png())
 
 
-class FastEngine(Folder):
-    """The WebUI takes the engine of tools/build_fast.sh where it is installed and this CPU can run it."""
+class Drawing(Folder):
+    """The whole way of a picture, with programs in place of sd-server and sd-cli that draw nothing."""
+    SERVER = """#!{python}
+import base64, json, socketserver, sys
+from http.server import BaseHTTPRequestHandler
 
-    def config(self, flags="avx512f avx512bw avx512dq avx512vl avx512_vnni avx512_bf16", fast=True, needs=None):
-        for name in ["bin-lowmem"] + ["bin-fast"] * fast:
-            (self.dir / name).mkdir(exist_ok=True)
-            for program in ("sd-server", "sd-cli"):
-                (self.dir / name / program).write_text("#!/bin/sh\n")
-                (self.dir / name / program).chmod(0o755)
-        if needs:
-            (self.dir / "bin-fast" / ".cpu").write_text(needs)
-        c = server.cfg.Config(self.dir)
-        c.flags = set(flags.split())
-        return c
 
-    def test_choice(self):
-        c = self.config()
-        self.assertEqual((c.fast, c.bin.name), ("ready", "bin-fast"))
-        c.update({"engine": "standard"})
-        self.assertEqual(c.bin.name, "bin-lowmem")
-        c.update({"engine": "auto"})
-        self.assertEqual(c.bin.name, "bin-fast")
+class Handler(BaseHTTPRequestHandler):
+    def answer(self, status, value):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
-    def test_other_cpu(self):
-        self.assertEqual(self.config("avx2").bin.name, "bin-lowmem")
-        c = self.config(needs="avx512f avx512_made_up")
-        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.answer(202, {{"id": "1"}})
 
-    def test_copied_from_a_newer_system(self):
-        c = self.config()
-        program = self.dir / "bin-fast" / "sd-cli"
-        program.write_text("#!/bin/sh\necho \"version 'GLIBC_9.99' not found\" >&2; exit 1\n")
-        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
-        program.write_text("#!/bin/sh\necho x >> " + str(self.dir / "runs") + "\n")  # built again, here
-        os.utime(program, ns=(1, 1))
-        self.assertEqual((c.fast, c.fast, c.bin.name), ("ready", "ready", "bin-fast"))
-        self.assertEqual((self.dir / "runs").read_text(), "x\n")  # it is not started every time somebody asks
+    def do_GET(self):
+        self.answer(200, {{"status": "completed", "result": {{"images": [{{"b64_json": "{picture}"}}]}}}})
 
-    def test_not_installed(self):
-        c = self.config(fast=False)
-        self.assertEqual((c.fast, c.bin.name), ("possible", "bin-lowmem"))
-        c.flags = {"avx2"}
-        self.assertEqual(c.fast, "no")
+    def log_message(self, *args):
+        pass
 
-    def test_only_fast_installed(self):
-        c = self.config()
-        (self.dir / "bin-lowmem" / "sd-cli").unlink()
-        self.assertFalse([m for m in c.missing() if m.startswith("bin-")])
+
+socketserver.UnixStreamServer(sys.argv[sys.argv.index("--listen-ip") + 1], Handler).serve_forever()
+"""
+
+    def install(self, release):
+        """What install.sh does."""
+        folder = self.dir / "bin-lowmem"
+        folder.mkdir(exist_ok=True)
+        (folder / ".sd-tag").write_text(release + "\n")
+        for name, text in (("sd-server", self.SERVER.format(python=sys.executable, picture=base64.b64encode(png()).decode())), ("sd-cli", "#!/bin/sh\n")):
+            (folder / name).write_text(text)
+            (folder / name).chmod(0o755)
+
+    def test_a_new_release_draws_the_next_picture(self):
+        async def run():
+            app = server.App(self.dir)
+            worker = asyncio.ensure_future(app.queue.run())
+            engines, wanted = [], normalize({"prompt": "x"})
+
+            async def draw():
+                n = len(app.library.rows()["rows"])
+                known = app.queue.timing.total(wanted) is not None
+                app.queue.submit({"prompt": "x", "seed": n})
+                for _ in range(500):
+                    if len(app.library.rows()["rows"]) > n and not app.queue.current:
+                        break
+                    await asyncio.sleep(0.01)
+                engines.append((app.engine.proc and app.engine.proc.pid, known))
+            try:
+                self.install("one")
+                await draw()
+                await draw()
+                self.install("two")
+                await draw()
+                await draw()
+                while app.thumbs.workers:
+                    await asyncio.sleep(0.01)
+            finally:
+                worker.cancel()
+                await app.engine.close()
+                app.library.close()
+            return engines
+        pids, known = zip(*asyncio.run(run()))
+        self.assertTrue(pids[0] == pids[1] != pids[2] == pids[3] and all(pids), pids)
+        self.assertEqual(known, (False, True, False, True))  # how long it takes is measured anew, too
+        made = sorted((self.dir / "outputs").rglob("*.png"))
+        self.assertEqual([meta.settings(meta.read(f))["seed"] for f in made], [0, 1, 2, 3])
 
 
 class Computer:

@@ -2,7 +2,7 @@
 
 [日本語](webui.md) | English
 
-A page for drawing, looking and searching in the browser. It runs on Python's standard library alone, so there is nothing to install after `install.sh` (no `pip`, no `npm`).
+A page for drawing, looking and searching in the browser. It runs on Python's standard library alone, so there is nothing to install after `install.sh` (no `pip`, no `npm`). It is meant for desktop computers and has not been tried on Muse's VM.
 
 <img src="images/webui.jpg" width="860" alt="The WebUI">
 
@@ -14,6 +14,9 @@ bash ~/anima-cpu/webui.sh
 ```
 
 The browser opens `http://127.0.0.1:7860/`. You need Python 3.9 or later and a recent browser (Chrome, Edge, Safari or Firefox).
+
+- In WSL2, open `http://localhost:7860/` in the browser of Windows (not tried yet).
+- After updating with `git pull` and `install.sh`, start the WebUI again.
 
 | Option | Meaning |
 |---|---|
@@ -40,7 +43,7 @@ bash ~/anima-cpu/webui.sh --lan
 ## Draw
 
 - Write the **prompt** as tags. **Tags** offers a list of 660 to choose from; typing Japanese suggests the English tag.
-- **Finish** shows how long a picture will take on this computer. That is learned only from the pictures drawn on it, and the time left is put right with every step. For the first picture, and the first one after changing the engine or the number of threads, the numbers appear when the first step is done.
+- **Finish** shows how long a picture will take on this computer. That is learned only from the pictures drawn on it, and the time left is put right with every step. For the first picture, and the first one after an update of `sd-cli` or a change of the number of threads, the numbers appear when the first step is done.
 - The picture appears while it is drawn. More can wait in the queue; ∞ keeps drawing until you stop it.
 - **All settings** has everything: sampler, CFG, two-stage drawing, sigmas and so on. What differs from the standard is marked; click the mark to put it back.
 - `(smile:1.2)` for emphasis (or Ctrl+Up/Down), `{morning|night}` for a random choice, and `__name__` for a random line of `~/anima/wildcards/name.txt`.
@@ -85,25 +88,22 @@ There are filters for time, shape and how a picture was made, favourites, albums
 
 ## How light it is
 
-Measured on 2026-12-28 on an AMD Ryzen AI MAX+ 395 (16 cores) with 128 GB of memory, Ubuntu.
+Measured on 2026-12-29 with v1.3 on an AMD Ryzen AI Max+ 395 (16 cores) with 128 GB of memory, Ubuntu 24.04. How long drawing takes depends very much on the CPU.
 
 | | Measured |
 |---|---|
-| 512×512, 4 steps | `sd-cli` 6.35 s → WebUI **5.36 s** |
-| 832×1216 in two stages (4 + 1 steps) | `sd-cli` 12.95 s → WebUI **11.94 s** |
-| With the fast engine, 512×512 | standard 3.90 s → fast **2.20 s** |
-| With the fast engine, 832×1216 | standard 9.92 s → fast **5.25 s** |
-| What having the page open costs (832×1216) | nothing (11.87 s with it, 11.81 s without) |
-| CPU when idle (of one core) | page in view: server 0.12%, browser 0.25%; no page: 0.00% |
+| 512×512, 4 steps | `sd-cli` 2.67 s, WebUI **2.44 s** |
+| 832×1216 in two stages (4 + 1 steps) | `sd-cli` 5.80 s, WebUI **5.72 s** |
+| What having the page open costs (832×1216) | nothing (5.67 s with it, 5.72 s without) |
+| CPU when idle (of one core) | page in view: server 0.1 to 0.3%, browser 0.4 to 0.5%; no page: 0.0% |
 | Memory of the server | about 31 MB (about 60 MB with 10,000 pictures) |
-| Searching 10,000 pictures | 1 to 3 ms, 4 to 12 ms including the update of the page |
+| Searching 10,000 pictures | 1 to 3 ms, 3 to 10 ms including the update of the page |
 | Scrolling through 10,000 pictures | 60 fps (16.8 ms for the slowest frame) |
-| Reading 10,000 pictures the first time | about 3 s (after that the wall appears in about 0.2 s) |
+| Reading 10,000 pictures the first time | about 2 s (after that the wall appears in about 0.2 s) |
 
-Drawing times are medians, for the WebUI including previews and saving (512×512 and 832×1216: 3 runs each, alternating; with and without the page: 4 each, alternating). The two lines on the fast engine are from 2026-12-29, 4 runs each after a rest of 8 s (one picture right after the other is a little slower: this computer then reaches its power limit). The 10,000 pictures are a test library of small PNGs.
+Drawing times are medians of 4 runs each, alternating, each after a rest of 8 s (one picture right after the other is a little slower: this computer then reaches its power limit). Those of the WebUI include previews and saving. The 10,000 pictures are a test library of small PNGs.
 
-- On a CPU with AVX-512 VNNI, run `bash ~/anima-cpu/tools/build_fast.sh` once, and the WebUI draws with the fast engine from the next picture on, without a restart. The pictures are the same to the last pixel. “Drawing engine” in the settings goes back to the standard one. See the [README](../README.en.md#the-fast-engine-avx-512).
-- The bundled `sd-server` draws instead of sd-cli: it keeps the model loaded, so the second picture on starts faster. When idle it is stopped and the memory is free again (after 10 minutes where there is plenty of memory, at once where there is little).
+- The bundled `sd-server` draws instead of sd-cli: it keeps the model loaded, so that from the second picture on there is no loading to wait for. When idle it is stopped and the memory is free again (after 10 minutes where there is plenty of memory, at once where there is little).
 - CPU, memory and temperature are read from a few small files, and only while the page is in view. Slow sensors (SSDs, Wi-Fi) are left alone.
 - Searching and filtering happen in the browser; the server is not asked.
 - A gentler “Use of the CPU” in the settings keeps other programs responsive while drawing.

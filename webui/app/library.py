@@ -201,10 +201,13 @@ class Library:
                     else:
                         uid = hashlib.blake2b(f"{self._rel(path)}|{st.st_mtime_ns}|{st.st_size}".encode(),
                                               digest_size=6).hexdigest()
-                        prior = self.db.execute("SELECT uid FROM images WHERE path=?", (self._rel(path),)).fetchone()
-                        if prior and prior[0] != uid:  # rewritten in place: another picture, so another address
-                            self._forget([prior[0]])
-                        self._insert(uid, path, st, w, h, made)
+                        prior = self.db.execute("SELECT uid, bytes, created FROM images WHERE path=?", (self._rel(path),)).fetchone()
+                        if prior and prior["bytes"] == st.st_size:  # only its date is new: the folder was copied without dates
+                            self._insert(prior["uid"], path, st, w, h, made, created=prior["created"])
+                        else:
+                            if prior:  # rewritten in place: another picture, so another address
+                                self._forget([prior["uid"]])
+                            self._insert(uid, path, st, w, h, made)
                     changed += 1
             if progress:
                 progress(min(i + 200, len(fresh)), len(fresh))
