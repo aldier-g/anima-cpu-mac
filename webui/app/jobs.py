@@ -9,6 +9,9 @@ import os
 import random
 import re
 import secrets
+import signal
+import struct
+import tempfile
 import sys
 import time
 from collections import deque
@@ -31,6 +34,42 @@ SCHEDULERS = ("beta", "simple", "sgm_uniform", "discrete", "karras", "exponentia
               "kl_optimal", "lcm", "bong_tangent", "logit_normal", "flux", "flux2")
 UPSCALERS = ("Latent", "Latent (bicubic)", "Latent (nearest-exact)", "Latent (antialiased)", "Lanczos", "Nearest")
 SEED_MAX = 2 ** 32 - 1
+ESRGAN_MODEL = "RealESRGAN_x4plus_anime_6B.pth"
+ESRGAN_MAX_PIXELS = 832 * 1216
+ESRGAN_MAX_SIDE = 1216
+ESRGAN_MAX_FILE = 32 << 20
+
+
+def esrgan_model(c: Config) -> Path:
+    return c.home / "upscalers" / ESRGAN_MODEL
+
+
+def esrgan_available(c: Config) -> bool:
+    # Start with Apple Silicon and the specific measured anime model.
+    return APPLE_SILICON and esrgan_model(c).is_file() and (c.bin / "sd-cli").is_file()
+
+
+def esrgan_size(path: Path) -> tuple[int, int]:
+    # Bound the native x4 allocation, including for images larger than their
+    # stale catalog entry. Do not accept arbitrary input paths from clients.
+    try:
+        length = path.stat().st_size
+    except OSError:
+        raise ValueError("元のPNG画像が見つかりません") from None
+    if length > ESRGAN_MAX_FILE:
+        raise ValueError("元のPNG画像は32MiBまでです")
+    try:
+        with path.open("rb") as f:
+            header = f.read(24)
+        if header[:16] != meta.PNG + b"\x00\x00\x00\x0dIHDR":
+            raise ValueError
+        w, h = struct.unpack(">II", header[16:24])
+    except (OSError, ValueError, struct.error):
+        raise ValueError("PNG画像を選んでください") from None
+    if not (0 < w <= ESRGAN_MAX_SIDE and 0 < h <= ESRGAN_MAX_SIDE and w * h <= ESRGAN_MAX_PIXELS):
+        raise ValueError("4倍拡大は最大832×1216相当（長辺1216）までです")
+    return w, h
+
 # name: (type, default, minimum, maximum) or (type, default, choices)
 FIELDS = {
     "prompt": (str, "", 0, 8000), "prefix": (str, "", 0, 1000), "negative": (str, "", 0, 8000),
@@ -48,6 +87,30 @@ FIELDS = {
     "sigmas": (str, "", 0, 400), "sample_args": (str, "", 0, 400),
     "column": (str, "", 0, 200), "line": (str, "", 0, 200),  # its place in a comparison table
 }
+
+
+async def _finish_guard(proc, wait) -> None:
+    if proc.returncode is not None:
+        return
+    proc.stdin.close()
+    try:
+        await asyncio.wait_for(asyncio.shield(wait), 2)
+    except asyncio.TimeoutError:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        await wait
+
+
+async def _finish_io(fn):
+    """On shutdown let the bounded file operation finish before removing its directory."""
+    task = asyncio.create_task(asyncio.to_thread(fn))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 def _clean(name: str, value):
@@ -129,7 +192,7 @@ class Job:
     def progress(self) -> dict:
         now = time.monotonic()
         left = self.clock and self.clock.time(now)
-        return {"id": self.id, **self.at, "elapsed": round(now - self.begun, 2) if self.clock else 0.0,
+        return {"id": self.id, **self.at, "elapsed": round(now - self.begun, 2) if self.begun else 0.0,
                 "time": left and [round(x, 2) for x in left], "pace": round(self.clock.pace, 3) if left else 1.0}
 
     def public(self) -> dict:
@@ -197,6 +260,33 @@ class Queue:
         self.changed()
         return [j.id for j in jobs]
 
+    def upscale_source(self, uid: str) -> Path:
+        path = self.library.path(uid)
+        if not path or not path.is_file() or path.suffix.lower() != ".png":
+            raise ValueError("元のPNG画像が見つかりません")
+        # A trashed image is not an eligible source.
+        if self.config.trash in path.parents:
+            raise ValueError("元の画像はゴミ箱にあります")
+        return path
+
+    def submit_upscale(self, uid: str) -> list[int]:
+        if not esrgan_available(self.config):
+            raise ValueError("RealESRGANモデルがありません")
+        if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{12}", uid):
+            raise ValueError("uid")
+        if len(self.waiting) >= 500:
+            raise ValueError("待ち列は 500 枚までです")
+        w, h = esrgan_size(self.upscale_source(uid))
+        p = normalize({})
+        p.update(prompt="RealESRGAN 4×", width=w * 4, height=h * 4,
+                 upscale_uid=uid, seed=-1)
+        job = Job(p, secrets.token_hex(4))
+        self.waiting.append(job)
+        self.failures = 0
+        self._wake()
+        self.changed()
+        return [job.id]
+
     def _wake(self) -> None:
         if self.wake:
             self.wake.set()
@@ -254,7 +344,7 @@ class Queue:
         for p in pictures:
             key = p and repr([v for k, v in p.items() if k not in ("prompt", "prefix", "negative", "seed", "column", "line")])
             if key not in known:
-                seconds = self.timing.total(p, self.tiled(p)) if p else None
+                seconds = self.timing.total(p, self.tiled(p)) if p and not p.get("upscale_uid") else None
                 known[key] = seconds and round(seconds, 2)
             out.append(known[key])
         return out
@@ -307,7 +397,10 @@ class Queue:
             job = self.current = self.waiting.popleft()
             self.changed()
             try:
-                await self._draw(job)
+                if job.params.get("upscale_uid"):
+                    await self._upscale(job)
+                else:
+                    await self._draw(job)
                 if not self.waiting and self.saving:  # nothing to hurry for: the picture is announced before the end of its job
                     await asyncio.wait(self.saving)
                 self.failures = 0
@@ -448,6 +541,105 @@ fn main() {{
                 self.publish("notice", {"text": f"LoRA「{item['name']}」を変換して保存しました。次回からそのまま使います"})
             r["lora"].append({"path": path, "multiplier": x["weight"]})
         return r
+
+    async def _upscale(self, job: Job) -> None:
+        c, p = self.config, job.params
+        job.begun = time.monotonic()
+        job.at["stage"] = "upscale"
+        self.publish("progress", job.progress())
+        await self.engine.stop()  # do not hold diffusion weights during ESRGAN
+        self.engine.lines.clear()
+        if job.cancel.is_set():
+            raise Cancelled
+        if not esrgan_available(c):
+            raise EngineError("RealESRGANモデルがありません")
+        with tempfile.TemporaryDirectory(prefix="anima-upscale-", dir=c.data) as tmp:
+            source = Path(tmp) / "source.png"
+            out = Path(tmp) / "result.png"
+            # Snapshot the source, revalidate the copied dimensions before
+            # native decoding. The original in the library is never changed.
+            def snapshot():
+                path = self.upscale_source(p["upscale_uid"])
+                esrgan_size(path)
+                total = 0
+                with path.open("rb") as src, source.open("wb") as dst:
+                    while chunk := src.read(1 << 20):
+                        total += len(chunk)
+                        if total > ESRGAN_MAX_FILE:
+                            raise EngineError("元のPNG画像は32MiBまでです")
+                        dst.write(chunk)
+                return esrgan_size(source)
+            w, h = await _finish_io(snapshot)
+            if (w * 4, h * 4) != (p["width"], p["height"]):
+                raise EngineError("元の画像の大きさが変わりました")
+            if job.cancel.is_set():
+                raise Cancelled
+            command = (str(c.bin / "sd-cli"), "-M", "upscale", "-i", str(source),
+                       "--upscale-model", str(esrgan_model(c)), "--backend", "MTL0",
+                       "--upscale-tile-size", "128", "-t", "2", "-o", str(out))
+            # Use the same parent-death guard as sd-server on Mac. Logging to
+            # disk avoids retaining unbounded CLI progress in WebUI memory.
+            guard = str(Path(__file__).with_name("engine_guard.py"))
+            env = {**os.environ, "ANIMA_METAL_ESRGAN_BAND_MB": "128"}
+            with (Path(tmp) / "cli.log").open("wb") as output:
+                spawn = asyncio.create_task(asyncio.create_subprocess_exec(
+                    sys.executable, guard, str(c["nice"]), *command, cwd=c.home, env=env,
+                    stdin=asyncio.subprocess.PIPE, stdout=output, stderr=asyncio.subprocess.STDOUT,
+                    start_new_session=True))
+                try:
+                    proc = await asyncio.shield(spawn)
+                except asyncio.CancelledError:
+                    proc = await spawn
+                    await _finish_guard(proc, asyncio.create_task(proc.wait()))
+                    raise
+                wait = asyncio.create_task(proc.wait())
+                cancel = asyncio.create_task(job.cancel.wait())
+                try:
+                    done, _ = await asyncio.wait((wait, cancel), timeout=900, return_when=asyncio.FIRST_COMPLETED)
+                    if job.cancel.is_set():
+                        raise Cancelled
+                    if wait not in done:
+                        raise EngineError("アップスケールが時間内に終わりませんでした")
+                    if wait.result():
+                        def tail():
+                            with (Path(tmp) / "cli.log").open("rb") as f:
+                                f.seek(max(0, f.seek(0, os.SEEK_END) - 8192))
+                                return f.read().decode(errors="replace").replace("\r", "\n").splitlines()
+                        self.engine.lines.extend((await _finish_io(tail))[-30:])
+                        raise EngineError("アップスケールに失敗しました（モデルとメモリを確認してください）")
+                finally:
+                    cancel.cancel()
+                    await _finish_guard(proc, wait)
+                    await asyncio.gather(wait, cancel, return_exceptions=True)
+            if job.cancel.is_set():
+                raise Cancelled
+            seconds = round(time.monotonic() - job.begun, 2)
+            kept = {"kind": "upscale", "model": ESRGAN_MODEL, "scale": 4,
+                    "source_uid": p["upscale_uid"], "seconds": seconds}
+            uid = secrets.token_hex(6)
+            folder = c.outputs / datetime.now().strftime("%Y-%m-%d")
+            target = folder / f"upscale-{uid}.png"
+            # Keep lossless PNG independent of the diffusion output format.
+            # Strip CLI metadata even when embedding is disabled; copy pixels
+            # without decoding and never expose a truncated file.
+            def store():
+                folder.mkdir(exist_ok=True)
+                part = target.with_name(f".{target.name}.part")
+                try:
+                    meta.copy_png_with_text(out, part, {meta.OWN: json.dumps(kept)} if c["embed"] else {}, (w * 4, h * 4))
+                    os.replace(part, target)
+                    self.library.add(uid, target, w * 4, h * 4, kept, seconds)
+                finally:
+                    part.unlink(missing_ok=True)
+            await _finish_io(store)
+        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds})
+        self.publish("library", {"rev": self.library.rev})
+        # On small RAM devices finish this larger thumbnail before starting
+        # another Metal job. A thumbnail failure does not undo a saved image.
+        try:
+            await self.thumbs.get(uid, target)
+        except Exception as e:
+            log(f"upscale thumbnail: {type(e).__name__}")
 
     async def _draw(self, job: Job) -> None:
         p, c = job.params, self.config

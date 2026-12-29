@@ -2,7 +2,7 @@
 import { h, effect, computed, signal, icon, t, clamp, when, bytes, stored, calm, untracked, duration, panel, onClose, lang } from './core.js';
 import { changedAt, favourite, discard, view, albums, toast } from './store.js';
 import { iconButton, button } from './controls.js';
-import { get, reuse, again, upscale, canUpscale, vary, pictureMenu, albumMenu, download, copyText, detailsOf, purge } from './actions.js';
+import { get, reuse, again, upscale, canUpscale, esrgan, canEsrgan, vary, pictureMenu, albumMenu, download, copyText, detailsOf, purge } from './actions.js';
 import { usePicture } from './pickers.js';
 import { openCompare } from './compare.js';
 import { query, place, clearFilters } from './search.js';
@@ -256,10 +256,11 @@ function sidebar(picture) {
     const m = d?.params || {};
     return [
       p.trashed ? null : h('div.v-do',
-        button('sliders', t('この設定で描く'), () => { reuse(p); closeViewer(); }, { class: 'btn primary', title: 'R' }),
+        p.kind !== 'upscale' ? button('sliders', t('この設定で描く'), () => { reuse(p); closeViewer(); }, { class: 'btn primary', title: 'R' }) : null,
         h('div.v-grid',
-          button('dice', t('もう1枚'), () => again(p), { title: t('同じ設定・別のシードで描く (G)') }), button('wand', t('少し変える'), () => vary(p), { title: t('この絵を少し変えて描く') }),
+          p.kind !== 'upscale' ? button('dice', t('もう1枚'), () => again(p), { title: t('同じ設定・別のシードで描く (G)') }) : null, p.kind !== 'upscale' ? button('wand', t('少し変える'), () => vary(p), { title: t('この絵を少し変えて描く') }) : null,
           canUpscale(p) ? button('upscale', t('高精細化'), () => upscale(p), { title: t('1.5倍の大きさで細部を描き込む') }) : null,
+          canEsrgan(p) ? button('upscale', t('4倍拡大・PNG'), () => esrgan(p), { title: 'RealESRGAN' }) : null,
           button('person', t('この子を描く'), () => { usePicture(p, 'ref'); closeViewer(); }, { title: t('この子を別の場面で描く') }), button('pencil', t('一部を直す'), () => { usePicture(p, 'init'); closeViewer(); }, { title: t('下絵にする・一部を直す') }),
           button('folder', t('アルバム'), (e) => albumMenu(e.currentTarget, [p.uid])))),
       h('section', h('div.sec', h('h3', t('プロンプト')), iconButton('copy', t('コピー'), () => copyText(p.prompt), { class: 'ib tiny' })), p.prompt ? h('p.v-prompt', tagsOf(p.prompt)) : h('p.none', t('(記録なし)')),
