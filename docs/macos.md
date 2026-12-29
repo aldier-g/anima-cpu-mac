@@ -67,14 +67,14 @@ to the public Internet or share the token. The address above is an example, not 
 
 On the tested Apple A18 Pro with 8 GiB RAM, the Python WebUI automatically
 selects the following experimental flags when using the default Anima Q4
-model. Tiny Metal VAE banding is enabled for both paths; the original
+model. Tiny Metal VAE banding is enabled for both paths (encode eligibility begins at 512²); the original
 kernel and whole-file weight mapping are retained for SnapRef because
 the reference path cannot release its one-time weight mappings.
 
-| Generation | Wide GEMM | Banded TAE | Phase mmap |
-|---|---|---|---|
-| Text to image or LoRA | On | On | On |
-| SnapRef (with or without LoRA) | Off | On | Off |
+| Generation | Wide GEMM | Banded TAE decode | Banded TAE encode | Phase mmap |
+|---|---|---|---|---|
+| Text to image or LoRA | On | On | On | On |
+| SnapRef (with or without LoRA) | Off | On | On | Off |
 
 The full or CPU VAE route does not enable Metal TAE banding. The engine's
 existing eligibility guards still apply. Explicit individual environment
@@ -85,10 +85,10 @@ when SnapRef settings change). CLI defaults are unchanged.
 On other Apple Silicon hosts this profile is opt-in using
 `ANIMA_METAL_PROFILE=auto bash webui.sh`. To use only explicitly selected
 flags on any Mac, set `ANIMA_METAL_PROFILE=manual`. For example, to disable
-all three experiments:
+all generation experiments:
 
 ```sh
-ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 bash webui.sh
+ANIMA_METAL_PROFILE=manual ANIMA_METAL_WIDE_MM=0 ANIMA_METAL_TAE_BANDS=0 ANIMA_METAL_TAE_ENCODE_BANDS=0 ANIMA_METAL_PHASE_MMAP=0 bash webui.sh
 ```
 
 Linux and non-default model names retain their existing settings. Hardware
@@ -119,6 +119,14 @@ claimed for wide or phase in this SnapRef profile. Two independent AI
 reviews agreed that the phase release is disabled for reference use and
 that the timing differences warrant conservative flag selection rather
 than speculative changes to matrix kernel tails.
+
+## High-resolution Anima refine
+
+The existing 1.5x redraw path can use banded Metal TAE encoding and
+extended decoder bounds up to 1248×1824. A real local two-step refine
+completed at that resolution, using less than 1 GiB of workspace in each
+VAE conversion. See [high-resolution TAE](metal-tae-hires.md) for raw
+tensor equality checks, timing and the safety limits.
 
 ## Experimental image upscaling
 

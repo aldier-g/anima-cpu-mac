@@ -84,6 +84,8 @@ class MetalEngine(Folder):
             snap = dict(e._key(ref)[1])
             self.assertEqual([regular[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "1", "1"])
             self.assertEqual([snap[k] for k in ("ANIMA_METAL_TAE_BANDS", "ANIMA_METAL_WIDE_MM", "ANIMA_METAL_PHASE_MMAP")], ["1", "0", "0"])
+            self.assertEqual(regular["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
+            self.assertEqual(snap["ANIMA_METAL_TAE_ENCODE_BANDS"], "1")
             self.assertNotEqual(e._key(None), e._key(ref))
             with patch.dict(os.environ, {"ANIMA_METAL_WIDE_MM": "1", "ANIMA_METAL_TAE_BANDS": "0"}):
                 snap = dict(e._key(ref)[1])
@@ -91,6 +93,9 @@ class MetalEngine(Folder):
                 self.assertEqual(snap["ANIMA_METAL_TAE_BANDS"], "0")
             with patch.dict(os.environ, {"ANIMA_VAE_CPU": "1"}):
                 self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_BANDS"], "0")
+                self.assertEqual(dict(e._key(ref)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
+            with patch.dict(os.environ, {"ANIMA_METAL_TAE_ENCODE_BANDS": "0"}):
+                self.assertEqual(dict(e._key(None)[1])["ANIMA_METAL_TAE_ENCODE_BANDS"], "0")
             with patch.dict(os.environ, {"ANIMA_METAL_PROFILE": "manual"}):
                 self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
             cfg.values["model"] = "custom.gguf"

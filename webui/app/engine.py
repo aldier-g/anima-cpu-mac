@@ -90,6 +90,7 @@ def metal_profile(snapref: bool, tiny_metal: bool, model: str) -> dict:
         return {}
     defaults = {
         "ANIMA_METAL_TAE_BANDS": "1" if tiny_metal else "0",
+        "ANIMA_METAL_TAE_ENCODE_BANDS": "1" if tiny_metal else "0",
         "ANIMA_METAL_WIDE_MM": "0" if snapref else "1",
         "ANIMA_METAL_PHASE_MMAP": "0" if snapref else "1",
     }
