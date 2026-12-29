@@ -120,6 +120,14 @@ reviews agreed that the phase release is disabled for reference use and
 that the timing differences warrant conservative flag selection rather
 than speculative changes to matrix kernel tails.
 
+## Experimental image upscaling
+
+The separate RealESRGAN x4 CLI upscaling path can use Metal row bands for
+the final stage. At the fixed 192-pixel tile size, local tests measured a
+936→238 MiB compute-workspace reduction with matching PNGs and comparable
+timing. See [ESRGAN row bands](metal-esrgan-bands.md) for opt-in and
+reproduction instructions.
+
 ## Reproducing the measurements
 
 ```sh
