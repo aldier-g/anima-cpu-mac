@@ -220,6 +220,14 @@ class App:
         async def _(req):
             return event_stream(app._connect(req.query.get("monitor") == "1"))
 
+        @route("GET", r"/personal-tags\.txt")
+        async def _(req):
+            """The user's own tags, if there are any: one fixed file, nothing of the request is part of its path."""
+            path = config.data / "personal-tags.txt"
+            if path.is_symlink() or not path.is_file():
+                raise HTTPError(404)
+            return file_reply(path, cache="no-store", mime="text/plain; charset=utf-8")
+
         # pictures
         @route("GET", "/api/images")
         async def _(req):

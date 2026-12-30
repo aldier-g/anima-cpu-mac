@@ -3,21 +3,30 @@ import { pictures, changedAt } from './store.js';
 
 export const tags = { list: [], groups: [], byTag: new Map() };
 let loading = null;
+// The user's own tags are optional: without the file, or when it cannot be read, there is only the dictionary.
+const personal = () => fetch('/personal-tags.txt').then((r) => (r.ok ? r.text() : '')).catch(() => '');
 export function loadTags() {
-  loading ||= fetch('/tags.txt').then((r) => r.text()).then((text) => {
-    let group = null;
-    for (const line of text.split(/\r?\n/)) {
-      if (line.startsWith('# ')) tags.groups.push(group = { name: line.slice(2), list: [] });
-      else if (line.includes('|')) {
-        const [tag, names] = line.split('|');
-        const item = { tag, ja: names.split(','), group: group.name };
-        group.list.push(item);
-        tags.list.push(item);
-        tags.byTag.set(tag, item);
-      }
-    }
-  });
+  loading ||= Promise.all([fetch('/tags.txt').then((r) => r.text()), personal()]).then((texts) => texts.forEach(add));
   return loading;
+}
+// A category that is there already goes on at its end, a new one comes after the others.
+function add(text) {
+  let group = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (line.startsWith('# ')) {
+      const name = line.slice(2).trim();
+      group = tags.groups.find((g) => g.name === name);
+      if (!group) tags.groups.push(group = { name, list: [] });
+    } else if (group && line.includes('|')) {
+      const [tag, names] = line.split('|').map((x) => x.trim());
+      if (!tag || group.list.some((item) => item.tag === tag)) continue;
+      const item = { tag, ja: names.split(',').map((x) => x.trim()), group: group.name };
+      group.list.push(item);
+      tags.list.push(item);
+      tags.byTag.set(tag, item);
+    }
+  }
 }
 const JAPANESE = /[\u3040-\u30ff\u3400-\u9fff]/;
 export const japanese = (s) => JAPANESE.test(s);
