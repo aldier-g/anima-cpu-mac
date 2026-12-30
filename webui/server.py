@@ -36,7 +36,7 @@ from app import config as cfg
 from app import meta
 from app.engine import Engine
 from app.httpd import HTTPError, Request, Response, Server, event_stream, file_reply, log, reply
-from app.jobs import FIELDS, Queue, normalize
+from app.jobs import esrgan_available, FIELDS, Queue, normalize
 from app.library import Library
 from app.loras import Loras
 from app.monitor import Monitor
@@ -127,7 +127,7 @@ class App:
     def state(self) -> dict:
         c = self.config
         return {"version": self.version, "missing": c.missing(), "models": c.models(), "settings": c.values,
-                "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(),
+                "defaults": cfg.DEFAULTS, "snapref": c.snapref.is_file(), "esrgan": esrgan_available(c),
                 "fields": {k: list(v[1:]) for k, v in FIELDS.items()}, "loras": self.loras.list(), "presets": self.presets,
                 "computer": self.monitor.about(), "wildcards": self.wildcards(),
                 "home": str(c.home).replace(str(Path.home()), "~", 1)}
@@ -342,6 +342,14 @@ class App:
                 raise ValueError("params")
             return reply({"jobs": queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")))})
 
+        @route("POST", "/api/upscale")
+        @checked
+        async def _(req):
+            body = await req.json()
+            if not isinstance(body, dict):
+                raise ValueError("uid")
+            return reply({"jobs": queue.submit_upscale(body.get("uid"))})
+
         @route("POST", "/api/estimate")
         @checked
         async def _(req):
@@ -504,6 +512,14 @@ def lan_address() -> str:
             return "127.0.0.1"
 
 
+def lan_bind_addresses(value: str) -> list[str]:
+    """Allow explicit IPv4 interfaces, e.g. home LAN and a private tailnet."""
+    addresses = [ipaddress.IPv4Address(part.strip()) for part in value.split(",")]
+    if any(address.is_unspecified or address.is_loopback or address.is_multicast for address in addresses):
+        raise ValueError("expected non-loopback interface addresses")
+    return list(dict.fromkeys(map(str, addresses)))
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser(prog="webui", description="anima-cpu WebUI")
     ap.add_argument("--port", type=int, default=7860)
@@ -515,10 +531,7 @@ async def main() -> None:
     bind_ip = os.environ.get("ANIMA_LAN_BIND") if args.lan else None
     if bind_ip:
         try:
-            address = ipaddress.IPv4Address(bind_ip)
-            if address.is_unspecified or address.is_loopback or address.is_multicast:
-                raise ValueError("expected a non-loopback interface address")
-            bind_ip = str(address)
+            bind_ip = ",".join(lan_bind_addresses(bind_ip))
         except ValueError as exc:
             ap.error(f"invalid ANIMA_LAN_BIND: {exc}")
     home = Path(args.home).expanduser()
@@ -551,7 +564,7 @@ async def main() -> None:
     for port in range(args.port, args.port + 20):
         try:
             # Allow LAN access only on the selected interface, if specified.
-            bind_host = (["127.0.0.1", bind_ip] if bind_ip else "0.0.0.0") if args.lan else "127.0.0.1"
+            bind_host = (["127.0.0.1", *bind_ip.split(",")] if bind_ip else "0.0.0.0") if args.lan else "127.0.0.1"
             server = await app.server.listen(bind_host, port)
             break
         except OSError:
