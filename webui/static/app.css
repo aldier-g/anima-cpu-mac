@@ -499,6 +499,8 @@ dialog { color: inherit; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
 
 /* --- smaller windows --- */
+input, textarea, select { font-size: 16px !important; }
+.palette-top input { font-size: 17px !important; }
 .tag-close { display: none; }
 /* A computer's window: the latest pictures lie below the stage, and the tags get a column where there is room (tagDock in composer.js). */
 .tagdock { display: none; }
@@ -528,8 +530,6 @@ dialog { color: inherit; }
 @media (min-width: 1920px) { .drawing { --dock: 460px; } }
 @media (max-width: 1180px) { .drawing { grid-template-columns: 350px minmax(0, 1fr); } .mini { width: 64px; } .wide-only { display: none !important; } }
 @media (max-width: 860px) {
-  input, textarea, select { font-size: 16px !important; }
-  .palette-top input { font-size: 17px !important; }
   .bar { padding: 0 6px 0 12px; gap: 2px; } .bar .tabs { display: none; } .brand b { display: none; }
   .tabs.bottom { display: flex; background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); } .tabs.bottom button { flex: 1; text-align: center; } .tabs.bottom button[aria-selected="true"]::after { top: -1px; bottom: auto; left: 30%; right: 30%; }
   .drawing { display: flex; flex-direction: column; overflow-y: auto; }
@@ -557,6 +557,8 @@ dialog { color: inherit; }
   .browse { grid-template-columns: 1fr; } .rail { position: fixed; z-index: 20; inset: 48px auto 0 0; width: 276px; transform: translateX(-100%); visibility: hidden; transition: transform .2s, visibility 0s .2s; box-shadow: var(--shadow); } .rail-open .rail { transform: none; visibility: visible; transition-delay: 0s; } .rail-toggle { display: inline-grid; }
   .topbar { flex-wrap: wrap; padding: 8px 10px; } .search { flex: 1 1 200px; } .topbar .fill, .search kbd { display: none; } .grid { padding: 0 8px; } .selbar { max-width: calc(100vw - 16px); overflow-x: auto; } .selbar .quiet { display: none; }
   .viewer[open] { flex-direction: column; } .v-main { flex: 1 1 62%; min-height: 0; } .v-info { width: 100%; flex: 0 1 38%; border: 0; border-top: 1px solid var(--line); } .v-side { display: none; }
+  /* the words offered while typing: placed by dock() in editor.js, scrolled where the keyboard leaves little room */
+  .suggest { min-width: 0; max-width: none; overflow-y: auto; overscroll-behavior: contain; } .suggest button { align-items: center; min-height: 40px; text-align: left; }
   .settings { grid-template-columns: 1fr; gap: 14px; } .settings nav { flex-direction: row; overflow-x: auto; margin: 0; } .settings nav button { white-space: nowrap; } .row { grid-template-columns: 1fr; gap: 4px; padding: 5px 0; } .switch { justify-self: start; } .keys { grid-template-columns: 1fr; } .dropsheet { grid-template-columns: 1fr 1fr; padding: 20px; }
   .tagpop { --footer: calc(var(--go-bottom) + var(--go-height) + var(--tag-height)); inset: auto 0 var(--footer) !important; max-height: none; border-radius: 14px 14px 0 0; }
   .tagbox { width: 100vw; height: min(100dvh - var(--footer) - 8px, 760px); display: flex; flex-direction: column; }
@@ -568,13 +570,11 @@ dialog { color: inherit; }
   .tagbox nav button[aria-current="true"] { background: none; box-shadow: inset 0 -3px var(--ac); }
 }
 /* A phone on its side: the tags take the whole screen, over the bars, with the categories in a column. */
-@media (max-width: 860px) and (max-height: 500px), (max-width: 1180px) and (max-height: 500px) and (pointer: coarse) {
-  .tagpop { --footer: 0px; inset: 0 !important; max-height: none; border-radius: 0; }
-  .tagpop .tagbox { width: 100vw; height: 100dvh; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+@media (max-width: 860px) and (max-height: 500px) {
+  .tagpop { --footer: 0px; inset: 0 !important; border-radius: 0; }
+  .tagbox { height: 100dvh; padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
   .tagbox-top { padding: 6px 8px; }
-  .tagbox-top .text { min-width: 0; font-size: 16px !important; }
-  .tag-close { display: inline-grid; flex: none; width: 44px; height: 44px; }
-  .tagbox-in { flex: 1; min-height: 0; grid-template: minmax(0, 1fr) / 132px minmax(0, 1fr); }
+  .tagbox-in { grid-template: minmax(0, 1fr) / 132px minmax(0, 1fr); }
   .tagbox nav { display: block; overflow: hidden auto; padding: 6px; border: 0; border-right: 1px solid var(--line); }
   .tagbox nav button { width: 100%; white-space: normal; text-align: left; }
   .tagbox nav button[aria-current="true"] { box-shadow: inset 3px 0 var(--ac); }

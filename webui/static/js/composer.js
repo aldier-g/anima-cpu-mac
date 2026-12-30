@@ -276,7 +276,7 @@ const band = signal(bandNow());
 for (const m of [WIDE, MIDDLE]) m.addEventListener('change', () => { band.v = bandNow(); });
 const dockOpen = { wide: signal(stored('tags.wide') ?? true), middle: signal(stored('tags.middle') ?? false) };
 const docked = computed(() => !!band.v && dockOpen[band.v].v);
-function dock(open) { const at = band.peek(); if (!dockOpen[at]) return; dockOpen[at].v = open; stored(`tags.${at}`, open); }
+function dock(open) { const at = band.peek(); dockOpen[at].v = open; stored(`tags.${at}`, open); }
 
 export const openTags = async (anchor, group) => {
   await loadTags();
@@ -293,22 +293,20 @@ const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer
 
 function tagBox(close, closeClass) {
   const tab = computed(() => (tagGroup.v === CHOSEN ? -1 : Math.max(0, tags.groups.findIndex((g) => g.name === tagGroup.v))));  // -1: what is chosen
-  const selected = computed(() => new Set(words(form.prompt.v)));
-  const cached = new Map(tags.list.map((item) => [item.tag, words(item.tag)]));
-  const contains = (item) => (cached.get(item.tag) || words(item.tag)).every((part) => selected.v.has(part));
+  const selected = computed(() => words(form.prompt.v));
   const entry = (name, i, number) => {
     const count = computed(number);
     return h('button', { type: 'button', 'aria-current': () => (!tagQuery.v && tab.v === i ? 'true' : 'false'),
       onclick: () => { tagQuery.v = ''; tagGroup.v = name; } },
     t(name), () => count.v ? h('span.tag-badge', count.v) : null);
   };
-  const category = (group, i) => entry(group.name, i, () => group.list.filter(contains).length);
+  const category = (group, i) => entry(group.name, i, () => group.list.filter((item) => hasTag(selected.v, item.tag)).length);
   let results = null;
-  const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (contains(item) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
+  const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (hasTag(selected.v, item.tag) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
   const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; } });
   return h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
     iconButton('x', t('閉じる'), close, { class: `ib ${closeClass}` })),
-    h('div.tagbox-in', h('nav', entry(CHOSEN, -1, () => selected.v.size), tags.groups.map(category)),
+    h('div.tagbox-in', h('nav', entry(CHOSEN, -1, () => new Set(selected.v).size), tags.groups.map(category)),
       h('div.taglist', { ref: (el) => { results = el; } }, () => {
         const query = tagQuery.v.trim();
         if (!query && tab.v < 0) {
@@ -321,13 +319,10 @@ function tagBox(close, closeClass) {
       })));
 }
 
-// Large phones can exceed 860 CSS pixels in landscape. Treat their
-// short, touch-first viewport as a sheet too, without opening the keyboard.
-const PHONE_TAG_SHEET = matchMedia('(max-width: 860px), (max-width: 1180px) and (max-height: 500px) and (pointer: coarse)');
 const showTags = panel((anchor) => {
-  const pop = popover(PHONE_TAG_SHEET.matches ? anchor : beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
+  const pop = popover(beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
   showGroup(pop.el);
-  if (!PHONE_TAG_SHEET.matches) firstFocus(pop.el)?.focus();
+  if (innerWidth > 860) firstFocus(pop.el)?.focus();
 });
 
 export function tagDock() {

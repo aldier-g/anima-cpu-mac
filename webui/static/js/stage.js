@@ -13,7 +13,7 @@ export function look(uid, way) { how = way; focus.v = uid; }
 const arriving = signal(false);           // a picture is finished but not in the list yet: keep showing its last preview
 let before = null;                        // {uid, canvas}: that preview, to lie under the picture until it has loaded
 export const pin = (uid) => look(uid, uid === live()[0]?.uid ? 'auto' : 'pinned');
-const STAGES = { wait: '順番を待っています', load: '準備しています', draw: '描いています', decode: '仕上げています', upscale: '4倍拡大しています' };
+const STAGES = { wait: '順番を待っています', load: '準備しています', draw: '描いています', decode: '仕上げています' };
 
 // how far it is and the seconds left, moved on between the reports of the server
 let calm = {};                            // what was shown last: the number does not go up again for a little
@@ -128,9 +128,9 @@ function pictureFrame(shown) {
       h('div.words', h('p', { title: () => p.v.prompt, onclick: () => copyText(p.peek().prompt) }, () => p.v.prompt || t('(プロンプトの記録なし)')), h('small', () => [facts(p.v), p.v.seed !== null && p.v.seed !== undefined ? `${t('シード')} ${p.v.seed}` : ''].filter(Boolean).join(' ・ '))),
       h('div.acts',
         iconButton('heart', t('お気に入り (F)'), () => favourite([p.peek().uid], !p.peek().fav), { class: () => (p.v.fav ? 'ib fav on' : 'ib fav') }),
-        () => p.v.kind !== 'upscale' ? button('dice', t('もう1枚'), () => again(p.peek()), { title: t('同じ設定・別のシードで描く (G)') }) : null,
+        button('dice', t('もう1枚'), () => again(p.peek()), { title: t('同じ設定・別のシードで描く (G)') }),
         () => (canUpscale(p.v) ? button('upscale', t('高精細化'), () => upscale(p.peek()), { title: t('1.5倍の大きさで細部を描き込む'), class: 'btn wide-only' }) : null),
-        () => p.v.kind !== 'upscale' ? iconButton('sliders', t('この設定を読み込む (R)'), () => reuse(p.peek()), { class: 'ib wide-only' }) : null,
+        iconButton('sliders', t('この設定を読み込む (R)'), () => reuse(p.peek()), { class: 'ib wide-only' }),
         iconButton('down', t('保存 (S)'), () => download([p.peek().uid])),
         iconButton('trash', t('ゴミ箱へ (Del)'), () => remove(p.peek().uid), { class: 'ib wide-only' }),
         iconButton('more', t('そのほか'), (e) => pictureMenu(e.currentTarget, p.peek())))));
