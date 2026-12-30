@@ -6,3 +6,4 @@ __pycache__/
 /assets/
 /loras/
 !docs/images/*.png
+personal-tags.txt
