@@ -1,0 +1,75 @@
+diff --git a/src/model/upscaler/esrgan.hpp b/src/model/upscaler/esrgan.hpp
+index d132f4f..95a93c6 100644
+--- a/src/model/upscaler/esrgan.hpp
++++ b/src/model/upscaler/esrgan.hpp
+@@ -2,6 +2,7 @@
+ #define __SD_MODEL_UPSCALER_ESRGAN_HPP__
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <map>
+ #include <string>
+ #include <utility>
+@@ -187,6 +188,51 @@ public:
+         return ggml_leaky_relu(ctx->ggml_ctx, x, 0.2f, true);
+     }
+ 
++    // The final 2x stage has three 3x3 convolutions: an output row reaches at
++    // most three rows on either side, so two pre-upscale rows are enough halo.
++    // Keep the full tile's coordinates, crop only interior results, and leave
++    // the outer ESRGAN tile blending unchanged.
++    ggml_tensor* banded_x4_final(GGMLRunnerContext* ctx, ggml_tensor* x,
++                                  const std::shared_ptr<Conv2d>& up,
++                                  const std::shared_ptr<Conv2d>& hr,
++                                  const std::shared_ptr<Conv2d>& last) {
++        const char* value = std::getenv("ANIMA_CPU_ESRGAN_BAND_MB");
++        if (!value || !sd_backend_is_cpu(ctx->backend) || ctx->conv2d_direct_enabled ||
++            ctx->circular_x_enabled || ctx->circular_y_enabled || ctx->weight_adapter ||
++            (ctx->conv_scale > 0.f && ctx->conv_scale != 1.f) ||
++            config.scale != 4 || config.num_block != 6 || config.num_feat != 64 ||
++            config.num_grow_ch != 32 || config.num_in_ch != 3 || config.num_out_ch != 3 ||
++            x->type != GGML_TYPE_F32 || x->ne[2] != 64 ||
++            x->ne[3] != 1 || x->ne[0] <= 0 || x->ne[0] > 512 ||
++            x->ne[1] <= 0 || x->ne[1] > 512)
++            return nullptr;
++        char* end = nullptr;
++        const long mb = std::strtol(value, &end, 10);
++        if (end == value || *end || mb < 64 || mb > 256)
++            return nullptr;
++        constexpr int64_t halo = 2;
++        const int64_t bytes_per_row = 9 * x->ne[2] * (2 * x->ne[0]) * 2 * 2;
++        const int64_t band = std::max<int64_t>(16, (int64_t(mb) << 20) / bytes_per_row - 2 * halo);
++        const int64_t H = x->ne[1];
++        if (H <= band + 2 * halo)
++            return nullptr;
++        const int64_t n = (H + band - 1) / band;
++        std::vector<ggml_tensor*> outs;
++        for (int64_t i = 0; i < n; ++i) {
++            const int64_t y0 = H * i / n, y1 = H * (i + 1) / n;
++            const int64_t a = std::max<int64_t>(0, y0 - halo), b = std::min(H, y1 + halo);
++            auto part = ggml_ext_slice(ctx, x, 1, a, b);
++            auto y = ggml_upscale(ctx->ggml_ctx, part, 2, GGML_SCALE_MODE_NEAREST);
++            y = lrelu(ctx, up->forward(ctx, y));
++            y = lrelu(ctx, hr->forward(ctx, y));
++            y = last->forward(ctx, y);
++            outs.push_back(ggml_ext_slice(ctx, y, 1, (y0 - a) * 2, (y1 - a) * 2));
++        }
++        LOG_VERBOSE("ESRGAN CPU final stage: %lld bands, %ld MiB im2col target",
++                    (long long)n, mb);
++        return ggml_ext_vec_concat(ctx, outs, 1);
++    }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
+         // x: [n, num_in_ch, h, w]
+         // return: [n, num_out_ch, h*scale, w*scale]
+@@ -215,6 +261,10 @@ public:
+             sd::ggml_graph_cut::mark_graph_cut(feat, "esrgan.up1", "feat");
+             if (config.scale == 4) {
+                 auto conv_up2 = std::dynamic_pointer_cast<Conv2d>(blocks["conv_up2"]);
++                if (auto* banded = banded_x4_final(ctx, feat, conv_up2, conv_hr, conv_last)) {
++                    sd::ggml_graph_cut::mark_graph_cut(banded, "esrgan.final", "out");
++                    return banded;
++                }
+                 feat          = lrelu(ctx, conv_up2->forward(ctx, ggml_upscale(ctx->ggml_ctx, feat, 2, GGML_SCALE_MODE_NEAREST)));
+                 sd::ggml_graph_cut::mark_graph_cut(feat, "esrgan.up2", "feat");
+             }
