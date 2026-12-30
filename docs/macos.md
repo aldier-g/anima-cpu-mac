@@ -67,6 +67,17 @@ local IPv4 address (substitute your own address):
 ANIMA_LAN_BIND=192.168.1.100 bash webui.sh --lan
 ```
 
+For devices on both the home network and a private tailnet, a comma-separated
+list of the Mac's own IPv4 interface addresses is also supported. Replace both
+example addresses with addresses actually assigned to your Mac:
+
+```sh
+ANIMA_LAN_BIND=192.168.1.100,100.64.0.100 bash webui.sh --lan
+```
+
+The server also listens on localhost and retains the same token requirement
+for other interfaces; it does not fall back to a wildcard listener on error.
+
 Open the secret URL printed in the terminal on the phone once, then bookmark the normal URL.
 This is plain HTTP with an access token, not an Internet-facing service. Do not forward its port
 to the public Internet or share the token. The address above is an example, not a required IP.

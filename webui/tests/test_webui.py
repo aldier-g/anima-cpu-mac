@@ -487,6 +487,39 @@ class Http(Folder):
         self.assertEqual([r[0] for r in (ok, cookie, wrong, none)], [303, 200, 403, 403])
         self.assertIn("HttpOnly; SameSite=Strict", ok[1])
 
+    def test_explicit_lan_interface_list(self):
+        self.assertEqual(server.lan_bind_addresses("192.0.2.100"), ["192.0.2.100"])
+        self.assertEqual(server.lan_bind_addresses("192.0.2.100, 100.64.0.100,192.0.2.100"),
+                         ["192.0.2.100", "100.64.0.100"])
+        for bad in ("0.0.0.0", "192.0.2.100,0.0.0.0", "127.0.0.1", "224.0.0.1",
+                    "192.0.2.100,", "::1", "192.0.2.100,not-an-ip"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                server.lan_bind_addresses(bad)
+
+    def test_personal_tags_are_optional_and_authenticated(self):
+        folder = self.dir / "webui"
+        folder.mkdir(exist_ok=True)
+        tag = folder / "personal-tags.txt"
+        request = ("GET", "/personal-tags.txt", {}, None)
+        self.assertEqual(self.talk(request)[0][0], 404)
+        payload = "# Test\nexample tag|example name\n".encode()
+        tag.write_bytes(payload)
+        host = {"Host": "192.0.2.100:7860"}
+        denied, allowed = self.talk(
+            ("GET", "/personal-tags.txt", host, None),
+            ("GET", "/personal-tags.txt", {**host, "Cookie": "anima=fixture-token"}, None),
+            token="fixture-token")
+        self.assertEqual(denied[0], 403)
+        self.assertEqual((allowed[0], allowed[2]), (200, payload))
+        self.assertIn("Cache-Control: no-store", allowed[1])
+        private = folder / "fixture.txt"
+        tag.rename(private)
+        try:
+            tag.symlink_to(private)
+        except OSError:
+            self.skipTest("symlinks unavailable")
+        self.assertEqual(self.talk(request)[0][0], 404)
+
     def test_uploads(self):
         post = {"X-Anima": "1", "X-Name": "..%2F..%2Fmy lora.safetensors"}
         lora(self.dir / "src", COMFY)

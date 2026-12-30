@@ -8,11 +8,11 @@ const STATIC = new URL('../static/', import.meta.url);
 // the little of a browser that the modules touch while they load
 globalThis.document = { addEventListener() {}, visibilityState: 'visible' };
 globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
-globalThis.fetch = async (path) => ({ text: () => readFile(new URL(`.${path}`, STATIC), 'utf8') });
+globalThis.fetch = async (path) => ({ ok: path !== '/personal-tags.txt', text: () => readFile(new URL(`.${path}`, STATIC), 'utf8') });
 
 const { signal } = await import(new URL('js/core.js', STATIC));
 const { loadTags, tags } = await import(new URL('js/tags.js', STATIC));
-const { toggleTag, words } = await import(new URL('js/editor.js', STATIC));
+const { toggleTag, words, hasTag, without, written, putBack } = await import(new URL('js/editor.js', STATIC));
 
 const HOODIE = 'hoodie, jeans, sneakers';
 const STROLL = 't-shirt, jeans, backpack';
@@ -109,4 +109,68 @@ test('words written by hand stay when all that their set added is shared with an
 
 test('a set written by hand as a whole can still be taken out', () => {
   assert.equal(after(`smile, ${HOODIE}`, HOODIE), 'smile');
+});
+
+test('a multi-tag weighted group is recognized without duplicate tags', () => {
+  const text = '(black hair, blue eyes:1.2), smile';
+  assert.deepEqual(words(text), ['black hair', 'blue eyes', 'smile']);
+  assert.equal(hasTag(words(text), 'black hair'), true);
+  assert.equal(after(text, 'black hair'), '(blue eyes:1.2), smile');
+  assert.equal(after(text, 'blue eyes'), '(black hair:1.2), smile');
+  assert.equal(after(text, 'black hair, blue eyes'), 'smile');
+});
+
+test('nested emphasis and a literal dictionary suffix retain their meaning', () => {
+  const text = '(black hair, (blue eyes:1.3):1.2), watercolor (medium)';
+  assert.deepEqual(words(text), ['black hair', 'blue eyes', 'watercolor (medium)']);
+  assert.equal(without(text, new Set(['blue eyes'])), '(black hair:1.2), watercolor (medium)');
+  assert.equal(written(text, 'blue eyes'), '((blue eyes:1.3):1.2)');
+  assert.equal(putBack('(black hair:1.2), watercolor (medium)', written(text, 'blue eyes'), 'black hair'),
+    '(black hair:1.2), ((blue eyes:1.3):1.2), watercolor (medium)');
+});
+
+test('unrelated wildcard or bracket alternatives are opaque', () => {
+  assert.deepEqual(words('{red, blue|green}, watercolor (medium), :('), ['{red, blue|green}', 'watercolor (medium)', ':(']);
+  assert.equal(without('{red, blue|green}, smile', new Set(['red'])), '{red, blue|green}, smile');
+});
+
+test('a signature in a partially removed set stays as an independently chosen hair', () => {
+  const p = signal('');
+  toggleTag(p, wavy);
+  const other = words(wavy).find((w) => w !== 'wavy hair');
+  p.v = without(p.peek(), new Set([other]));
+  toggleTag(p, 'ponytail');
+  assert.ok(words(p.peek()).includes('wavy hair'));
+  assert.ok(words(p.peek()).includes('ponytail'));
+});
+
+test('non-hairstyles including bunny, bobby and accessories never erase a set hairstyle', () => {
+  for (const tag of ['playboy bunny', 'bobby socks', 'hair ribbon', 'blunt bangs', 'wet hair']) {
+    const got = words(after('', wavy, tag));
+    assert.ok(got.includes('wavy hair') && got.includes(tag), tag);
+  }
+});
+test('the short and long hair choices both replace a complete set signature', () => {
+  for (const tag of ['short hair', 'long hair']) {
+    const got = words(after('', wavy, tag));
+    assert.ok(got.includes(tag) && !got.includes('wavy hair'), tag);
+  }
+});
+
+test('optional personal tags append to an existing category and keep its default entries', async () => {
+  const group = tags.groups[0].name;
+  const existing = tags.groups[0].list[0].tag;
+  const fixture = `# ${group}\n${existing}|duplicate\nfixture tag|fixture name\n# Test category\nother fixture|other name\n`;
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async (path) => path === '/personal-tags.txt'
+      ? { ok: true, text: async () => fixture }
+      : originalFetch(path);
+    const { loadTags: loadPersonal, tags: personalTags } = await import(new URL('js/tags.js?personal-fixture', STATIC));
+    await loadPersonal();
+    const merged = personalTags.groups.find((g) => g.name === group);
+    assert.equal(merged.list.filter((item) => item.tag === existing).length, 1);
+    assert.ok(merged.list.some((item) => item.tag === 'fixture tag'));
+    assert.equal(personalTags.groups.find((g) => g.name === 'Test category').list[0].tag, 'other fixture');
+  } finally { globalThis.fetch = originalFetch; }
 });
