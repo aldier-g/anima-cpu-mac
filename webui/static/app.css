@@ -1506,3 +1506,113 @@ button.hint[aria-expanded="true"] > span {background:var(--ac-soft);color:var(--
 .tagpop .tagbox-top {gap:6px;}
 .tagpop .tagbox-top .text {flex:1;min-width:0;}
 .tagpop .tag-close {display:inline-grid;flex:none;}
+
+/* Composer panels: one explicit close target and consistent open state. */
+.tools .composer-pop-open[aria-expanded="true"],.tools .composer-pop-open[aria-expanded="true"]:hover { background:var(--ac-soft);color:var(--ac-tx); }
+.composer-pop-head {gap:6px;}
+.composer-pop-head .text {flex:1;min-width:0;}
+.composer-pop-head > b {flex:1;min-width:0;}
+.composer-pop-head .composer-pop-close {display:inline-grid;flex:none;width:44px;height:44px;min-width:44px;min-height:44px;}
+.histbox,.presetbox {display:flex;flex-direction:column;max-height:var(--composer-popup-height,calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom)));}
+.histlist,.preset-list {min-height:0;overflow-y:auto;overscroll-behavior:contain;}
+.presetbox .preset-head {padding:0 2px 6px 8px;}
+.presetbox .actions {flex:none;}
+/* A light-dismiss tap closes the overlay, never activates the form beneath it.
+   The dock is in-document and deliberately keeps its ordinary interaction. */
+.tagpop::backdrop,.histpop::backdrop,.presetpop::backdrop {pointer-events:auto;background:transparent;}
+
+/* Engine panel shares the same floating-panel close control. */
+.meter[aria-expanded="true"],.meter[aria-expanded="true"]:hover {background:var(--ac-soft);color:var(--ac-tx);}
+.meter[aria-expanded="true"] b {color:inherit;}
+.meterpop::backdrop {pointer-events:auto;background:transparent;}
+.meterbox {display:flex;flex-direction:column;max-height:calc(100dvh - 24px - var(--safe-top) - var(--safe-bottom));padding:8px 12px 12px;}
+.meter-head {display:flex;align-items:center;flex:none;gap:6px;padding-bottom:4px;}
+.meter-body {min-height:0;overflow:auto;overscroll-behavior:contain;}
+.meter-body canvas {max-width:100%;height:auto;}
+
+/* Frosted glass for floating panels and Settings. The opaque .pop color is
+   the fallback; do not blur the dock or the click-blocking backdrop. */
+@supports ((backdrop-filter:blur(8px)) or (-webkit-backdrop-filter:blur(8px))) and (background:color-mix(in srgb,white 87%,transparent)) {
+  .tagpop,.histpop,.presetpop,.meterpop,.settings-dlg {
+    background:color-mix(in srgb,var(--raised) 87%,transparent);
+    /* Keep quiet captions legible even over pure white/black artwork. */
+    --tx-3:color-mix(in srgb,var(--tx-2) 92%,var(--tx));
+    -webkit-backdrop-filter:blur(8px);
+    backdrop-filter:blur(8px);
+  }
+  .settings-dlg {background:color-mix(in srgb,var(--panel) 87%,transparent);}
+  .settings-dlg::backdrop {background:rgb(8 10 12 / .28);}
+  @media (prefers-reduced-transparency:reduce) {
+    .tagpop,.histpop,.presetpop,.meterpop,.settings-dlg {
+      background:var(--raised);
+      -webkit-backdrop-filter:none;
+      backdrop-filter:none;
+    }
+    .settings-dlg {background:var(--panel);}
+    .settings-dlg::backdrop {background:rgb(8 10 12 / .55);}
+  }
+}
+
+/* One material palette for these floating WebUI panels. Only the
+   background paint becomes translucent; controls, focus and text stay solid.
+   Primary/destructive actions, badges and the in-document dock stay distinct. */
+@supports ((backdrop-filter:blur(8px)) or (-webkit-backdrop-filter:blur(8px))) and (background:color-mix(in srgb,white 87%,transparent)) {
+    :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) {
+      --glass-surface:color-mix(in srgb,var(--panel) 82%,transparent);
+      --glass-card-surface:var(--glass-surface);
+      --glass-nav-hover:color-mix(in srgb,var(--raised-2) 86%,transparent);
+      --glass-settings-nav:color-mix(in srgb,var(--raised-2) 84%,transparent);
+      --glass-tag-caption-opacity:1;
+      --glass-raised:color-mix(in srgb,var(--raised) 82%,transparent);
+      --glass-hover:color-mix(in srgb,var(--raised-2) 86%,transparent);
+      --glass-selected:color-mix(in srgb,var(--raised-2) 84%,transparent);
+      --glass-field:color-mix(in srgb,var(--sunk) 82%,transparent);
+      --glass-accent:color-mix(in srgb,var(--ac) 94%,transparent);
+    }
+    .tagpop .tagchip:not([aria-pressed="true"]),.presetpop .noimg {background:var(--glass-surface);}
+    :is(.histpop,.presetpop) :is(.histlist button,.preset) {background:var(--glass-card-surface);}
+    .tagpop .tagchip:not([aria-pressed="true"]):hover,
+    :is(.histpop,.presetpop) :is(.histlist button,.preset):hover,
+    :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) .ib:hover:not(:disabled) {
+      background:var(--glass-hover);
+    }
+    .tagpop .tagchip[aria-pressed="true"] {background:var(--glass-accent);}
+    :is(.tagpop,.settings-dlg) nav button:hover:not([aria-current="true"]) {background:var(--glass-nav-hover);}
+    .tagpop .tagchip[aria-pressed="true"] span {opacity:var(--glass-tag-caption-opacity);}
+    .tagpop .pick[aria-pressed="true"],.tagpop nav button[aria-current="true"],.settings-dlg .seg button[aria-checked="true"] {
+      background:var(--glass-selected);
+    }
+    .settings-dlg nav button[aria-current="true"] {background:var(--glass-settings-nav);}
+    :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) :is(input.text,input.num,textarea.text):not(:disabled) {background:var(--glass-field);}
+    :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) .btn:not(.primary,.danger,.quiet,.dashed):not(:disabled) {
+      background:var(--glass-raised);
+    }
+    :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) .btn:not(.primary,.danger,.quiet,.dashed):hover:not(:disabled) {
+      background:var(--glass-hover);
+    }
+    .settings-dlg .seg,
+    .settings-dlg .select select:not(:disabled) {background:var(--glass-field);}
+    .settings-dlg .select option {background:var(--panel);color:var(--tx);}
+    .settings-dlg .switch:not([aria-checked="true"]):not(:disabled) {background:var(--glass-selected);}
+    .settings-dlg .switch[aria-checked="true"]:not(:disabled) {background:var(--glass-accent);}
+    @media(max-width:860px),(pointer:coarse) {
+      .settings-dlg .switch[aria-checked="true"]:not(:disabled),
+      .settings-dlg .switch[aria-checked="false"]:not(:disabled) {background:none;}
+      .settings-dlg .switch:not([aria-checked="true"]):not(:disabled)::before {background:var(--glass-selected);}
+      .settings-dlg .switch[aria-checked="true"]:not(:disabled)::before {background:var(--glass-accent);}
+    }
+    @media (prefers-reduced-transparency:reduce) {
+      :is(.tagpop,.histpop,.presetpop,.meterpop,.settings-dlg) {
+        --glass-surface:var(--panel);
+        --glass-card-surface:transparent;
+        --glass-nav-hover:transparent;
+        --glass-settings-nav:var(--raised);
+        --glass-tag-caption-opacity:.75;
+        --glass-raised:var(--raised);
+        --glass-hover:var(--raised-2);
+        --glass-selected:var(--raised-2);
+        --glass-field:var(--sunk);
+        --glass-accent:var(--ac);
+      }
+    }
+}

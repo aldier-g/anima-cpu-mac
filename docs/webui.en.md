@@ -43,6 +43,8 @@ bash ~/anima-cpu/webui.sh --lan
 ## Workflow and mobile improvements
 
 - Primary touch actions have at least 44px targets. Settings has a fixed size with stationary tabs and a close button; only the content scrolls. Tap a question mark to open its explanation.
+- The Tags, History, Presets and header Engine panels close when their opener is pressed again, via the explicit × button, or with Escape. An outside dismissal gesture is consumed rather than activating a control behind the panel. On the full-screen phone tag sheet, use ×.
+- On supported browsers, these panels and Settings use a 13% translucent background and an 8px backdrop blur. Fields and standard button surfaces have a subtle matching translucency, while text, focus and selected-state colors remain legible. The wide tag dock stays opaque. Unsupported browsers and reduced-transparency preferences retain opaque surfaces.
 - **Group related pictures** is a shared display preference for Home, Library and Viewer. Known derivatives (another picture, variation, partial edit, refine or 4× upscale) form stacks with counts and operation labels. Older pictures without recorded ancestry are not guessed into groups. Selection and deletion act only on explicitly selected individual pictures.
 - The Viewer shows active and waiting jobs; finished pictures appear in the filmstrip without leaving the Viewer. Cancelling a waiting job never stops one already running. The same operation cannot be submitted repeatedly while waiting, running or saving. The 4× upscale displays its actual tile progress (it has no intermediate image).
 - Side-by-side and curtain comparisons support synchronized zoom and pan. Gallery rows are consistently aligned, and the Viewer switches images after the next image loads.

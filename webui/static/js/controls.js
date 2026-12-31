@@ -97,6 +97,67 @@ export function row(label, control, { hint, changed, reset, wide } = {}) {
     control);
 }
 
+// On touch browsers the native light-dismiss may close at pointerup and
+// retarget the synthetic click to the form below. Swallow only that gesture,
+// not a new deliberate press, keyboard activation, or a dock interaction.
+let outsidePress = null;
+document.addEventListener('pointerdown', (e) => {
+  outsidePress = null;
+  const el = document.querySelector('.tagpop:popover-open,.histpop:popover-open,.presetpop:popover-open,.meterpop:popover-open');
+  if (!el?.matches(':popover-open')) return;
+  const r = el.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+    outsidePress = { id:e.pointerId, x:e.clientX, y:e.clientY, el };
+    // Old engines can target the underlying control directly instead of the
+    // top-layer backdrop. Prevent focus/range/select default actions too.
+    if (!el.contains(e.target)) { e.preventDefault();e.stopImmediatePropagation(); }
+  }
+}, true);
+// Touch range controls may update on touchstart even when pointerdown was
+// canceled. Cancel that same outside touch gesture before its native action.
+document.addEventListener('touchstart', (e) => {
+  const p=outsidePress,t=e.changedTouches[0];
+  if (p&&t&&Math.abs(t.clientX-p.x)<=16&&Math.abs(t.clientY-p.y)<=16) {
+    p.touch=true;e.preventDefault();e.stopImmediatePropagation();
+  }
+}, {capture:true,passive:false});
+document.addEventListener('touchmove', (e) => {
+  if (outsidePress?.touch) {e.preventDefault();e.stopImmediatePropagation();}
+}, {capture:true,passive:false});
+document.addEventListener('touchend', (e) => {
+  if (outsidePress?.touch) {e.preventDefault();e.stopImmediatePropagation();}
+}, {capture:true,passive:false});
+document.addEventListener('mousedown', (e) => {
+  if (!outsidePress) return;
+  if (Math.abs(e.clientX-outsidePress.x)<=16 && Math.abs(e.clientY-outsidePress.y)<=16) {
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+}, true);
+document.addEventListener('pointermove', (e) => {
+  if (outsidePress?.id===e.pointerId && !outsidePress.el.contains(e.target)) {
+    e.preventDefault();e.stopImmediatePropagation();
+  }
+}, true);
+document.addEventListener('pointerup', (e) => {
+  const p=outsidePress;
+  if (!p || p.id!==e.pointerId) return;
+  if(p.el.matches(':popover-open')) {
+    const r=p.el.getBoundingClientRect();
+    if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom) p.el.hidePopover();
+  }
+  e.preventDefault();e.stopImmediatePropagation();
+}, true);
+document.addEventListener('mouseup', e=> {
+  if(outsidePress){e.preventDefault();e.stopImmediatePropagation();}
+},true);
+document.addEventListener('pointercancel', (e) => { if (outsidePress?.id === e.pointerId) outsidePress = null; }, true);
+document.addEventListener('click', (e) => {
+  if (!outsidePress || e.detail === 0) return;
+  outsidePress = null;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+}, true);
+
 // a panel beside the thing that opens it; the browser closes it on Esc and on clicks elsewhere
 export function popover(anchor, content, { side = 'below', align = 'start', cls = '', onclose, safe = false } = {}) {
   const el = h('div', { class: `pop ${cls}`, popover: 'auto' }, content);
