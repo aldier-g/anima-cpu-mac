@@ -73,7 +73,10 @@ class Thumbs:
         entry = self.waiting.pop(uid, None)
         if entry and not entry[1].done():
             entry[1].set_result(None)
-        self.path(uid).unlink(missing_ok=True)
+        try:
+            self.path(uid).unlink(missing_ok=True)
+        except OSError as e:
+            log(f"thumbnails: {e}")
 
     async def _work(self) -> None:
         try:

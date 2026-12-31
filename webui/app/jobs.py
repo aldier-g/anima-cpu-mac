@@ -323,7 +323,7 @@ class Queue:
     def operations(self):
         active = {}
         for job in (*self.waiting, self.current, *self.saving_jobs.values()):
-            if job and job.origin and job.id not in active.setdefault(job.origin, []):
+            if job and not job.cancel.is_set() and job.origin and job.id not in active.setdefault(job.origin, []):
                 active[job.origin].append(job.id)
         return active
 

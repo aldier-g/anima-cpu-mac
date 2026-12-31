@@ -413,6 +413,135 @@ class Library(Folder):
         self.assertTrue(outside.exists())
         self.assertIsNotNone(self.lib.path(uid))
 
+    def test_purge_partial_io_failure_preserves_other_results(self):
+        a,b,c=(self.put(name) for name in ("a.png","b.png","c.png"))
+        self.lib.scan()
+        ids=[self.rows()[path.name]["uid"] for path in (a,b,c)]
+        rev=self.lib.rev
+        thumb=self.app.thumbs.path(ids[0])
+        thumb.parent.mkdir(exist_ok=True)
+        thumb.write_bytes(b"cache")
+        real_unlink=Path.unlink
+        def unlink(path,*args,**kwargs):
+            if path in (b,thumb):
+                raise PermissionError("fixture failure")
+            return real_unlink(path,*args,**kwargs)
+        with patch.object(Path,"unlink",unlink):
+            self.assertEqual(self.lib.purge(ids,True),2)
+        self.assertFalse(a.exists())
+        self.assertTrue(b.exists())
+        self.assertFalse(c.exists())
+        self.assertIsNone(self.lib.path(ids[0]))
+        self.assertIsNotNone(self.lib.path(ids[1]))
+        self.assertIsNone(self.lib.path(ids[2]))
+        self.assertEqual(set(self.lib.rows(rev)["gone"]),{ids[0],ids[2]})
+
+    def test_nested_folder_stays_watched_after_direct_purge(self):
+        a,b=self.put("nested/a.png"),self.put("nested/b.png")
+        old=time.time_ns()-10**10
+        os.utime(a.parent,ns=(old,old))
+        os.utime(a.parent.parent,ns=(old,old))
+        self.lib.scan()
+        uid=self.rows()["nested/a.png"]["uid"]
+        self.assertEqual(self.lib.purge([uid],True),1)
+        self.put("nested/c.png")
+        os.utime(a.parent,ns=(old,old))
+        self.assertEqual(self.lib.scan(full=False),1)
+        self.assertIn("nested/c.png",self.rows())
+        self.assertTrue(b.exists())
+
+    def test_scan_retries_file_changed_while_metadata_read(self):
+        path=self.put("changed.png")
+        old=time.time_ns()-10**10
+        os.utime(path.parent,ns=(old,old))
+        real_read=meta.read
+        def changed(p):
+            info=real_read(p)
+            if Path(p)==path:
+                path.write_bytes(png(128,128,text={"parameters":"new fixture"}))
+                os.utime(path,ns=(old+100_000,old+100_000))
+            return info
+        with patch.object(meta,"read",changed):
+            self.assertEqual(self.lib.scan(),0)
+        self.assertEqual(self.lib._dirs[str(path.parent)],0)
+        self.assertEqual(self.lib.scan(full=False),1)
+        self.assertEqual(self.rows()["new fixture"]["w"],128)
+
+    def test_purge_trash_never_scans_remaining_trash(self):
+        a,b=self.put("a.png"),self.put("b.png")
+        self.lib.scan()
+        u,v=(self.rows()[name]["uid"] for name in ("a.png","b.png"))
+        self.assertEqual(self.lib.trash([u,v]),[u,v])
+        self.assertEqual(self.lib.purge([u]),1)
+        self.assertNotIn(str(self.app.config.trash),self.lib._dirs)
+        self.lib._dirs[str(self.app.config.trash)]=0  # stale stamp from an older run
+        self.assertEqual(self.lib.scan(full=False),0)
+        self.assertEqual(len(self.lib.rows()["rows"]),1)
+        self.assertTrue(self.rows()["b.png"]["trashed"])
+        self.assertEqual(self.lib.path(v).parent,self.app.config.trash)
+
+    def test_missing_source_cannot_be_trashed_or_restored_as_ghost(self):
+        source=self.put("missing.png")
+        self.lib.scan()
+        uid=self.rows()["missing.png"]["uid"]
+        away=self.dir/"away.png"
+        source.rename(away)
+        self.assertEqual(self.lib.trash([uid]),[])
+        self.assertFalse(self.rows()["missing.png"]["trashed"])
+        away.rename(source)
+        self.lib.scan()
+        self.assertEqual(self.lib.trash([uid]),[uid])
+        self.lib.path(uid).rename(away)
+        self.assertEqual(self.lib.restore([uid]),[])
+        self.assertTrue(self.rows()["missing.png"]["trashed"])
+
+    def test_trash_restore_partial_move_failure_commits_successful_items(self):
+        paths=[self.put(name) for name in ("a.png","b.png","c.png")]
+        self.lib.scan()
+        ids=[self.rows()[p.name]["uid"] for p in paths]
+        original=shutil.move
+        def move(source,target,*args,**kwargs):
+            if source == paths[1]:
+                raise PermissionError("fixture move")
+            return original(source,target,*args,**kwargs)
+        with patch.object(shutil,"move",move):
+            self.assertEqual(self.lib.trash(ids),[ids[0],ids[2]])
+        self.assertTrue(paths[1].is_file())
+        self.assertTrue(self.rows()["a.png"]["trashed"])
+        self.assertFalse(self.rows()["b.png"]["trashed"])
+        self.assertTrue(self.rows()["c.png"]["trashed"])
+        denied=self.lib.path(ids[2])
+        def restore(source,target,*args,**kwargs):
+            if source == denied:
+                raise PermissionError("fixture restore")
+            return original(source,target,*args,**kwargs)
+        with patch.object(shutil,"move",restore):
+            self.assertEqual(self.lib.restore([ids[0],ids[2]]),[ids[0]])
+        self.assertTrue(paths[0].is_file())
+        self.assertFalse(self.rows()["a.png"]["trashed"])
+        self.assertTrue(self.rows()["c.png"]["trashed"])
+
+    def test_inaccessible_folder_keeps_index_and_retries(self):
+        source=self.put("nested/a.png")
+        self.lib.scan()
+        uid=self.rows()["nested/a.png"]["uid"]
+        old=time.time_ns()-10**10
+        os.utime(source.parent,ns=(old,old))
+        self.lib._dirs[str(source.parent)]=0
+        scandir=os.scandir
+        def blocked(path):
+            if str(path)==str(source.parent):
+                raise PermissionError("fixture directory")
+            return scandir(path)
+        with patch.object(os,"scandir",blocked):
+            self.assertEqual(self.lib.scan(full=False),0)
+            self.assertEqual(self.lib.scan(full=True),0)
+        self.assertEqual(self.lib.path(uid),source)
+        self.assertEqual(self.lib._dirs[str(source.parent)],0)
+        self.put("nested/b.png")
+        self.assertEqual(self.lib.scan(full=False),1)
+        self.assertTrue(self.lib.path(uid).is_file())
+
     def test_albums(self):
         self.put("a.png")
         self.lib.scan()
@@ -556,6 +685,60 @@ class Http(Folder):
         self.assertFalse(path.exists())
         self.assertFalse(thumb.exists())
 
+    def test_cached_thumbnail_for_offline_indexed_drive(self):
+        app=server.App(self.dir)
+        drive=self.dir/"drive"
+        drive.mkdir()
+        source=drive/"sample.png"
+        source.write_bytes(png())
+        app.config.values["library_dirs"]=[str(drive)]
+        app.library.scan()
+        uid=app.library.rows()["rows"][0][0]
+        thumb=app.thumbs.path(uid)
+        thumb.parent.mkdir(exist_ok=True)
+        thumb.write_bytes(b"fixture thumbnail")
+        app.library.close()
+        drive.rename(self.dir/"offline")
+        cached=self.talk(("GET",f"/thumb/{uid}",{},None))[0]
+        self.assertEqual((cached[0],cached[2]),(200,b"fixture thumbnail"))
+        thumb.unlink()
+        missing=self.talk(("GET",f"/thumb/{uid}",{},None))[0]
+        self.assertEqual(missing[0],404)
+
+    def test_images_cache_tag_includes_schema_and_server_epoch(self):
+        app=server.App(self.dir)
+        old_tag=f'"{app.library.rev}"'
+        app.library.close()
+        first=self.talk(("GET","/api/images",{"If-None-Match":old_tag},None))[0]
+        self.assertEqual(first[0],200)
+        tag=next(line.split(":",1)[1].strip() for line in first[1].splitlines() if line.lower().startswith("etag:"))
+        self.assertNotEqual(tag,old_tag)
+        second=self.talk(("GET","/api/images",{"If-None-Match":tag},None))[0]
+        self.assertEqual(second[0],200)  # restarted process, even if the DB revision is unchanged
+
+    def test_edit_source_reverified_after_restart_and_rejects_mismatch(self):
+        app=server.App(self.dir)
+        source=self.dir/"outputs"/"source.png"
+        source.write_bytes(png(text={"parameters":"fixture source"}))
+        other=self.dir/"outputs"/"other.png"
+        other.write_bytes(png(color=(11,22,33)))
+        uid,wrong="abc123abc123","abc123abc124"
+        app.library.add(uid,source,64,96,{},1)
+        app.library.add(wrong,other,64,96,{},1)
+        name=app._store(app.config.inputs,source.read_bytes())
+        mask=app._store(app.config.inputs,png(color=(255,255,255)))
+        target=app.config.inputs/name
+        app.library.close()
+        def ask(src):
+            return ("POST","/api/generate",{"X-Anima":"1"},json.dumps({"params":{"prompt":"fixture","init":name,"mask":mask},"edit_source":src}).encode())
+        with patch.object(server.cfg.Config,"missing",return_value=[]):
+            ok,bad=self.talk(ask(uid),ask(wrong))
+            self.assertEqual(ok[0],200)
+            self.assertEqual(bad[0],409)
+            self.assertEqual(json.loads(bad[2])["error"],"edit_source_unverified")
+            target.write_bytes(png(color=(99,99,99)))
+            self.assertEqual(self.talk(ask(uid))[0][0],409)
+
     def test_upscale_route(self):
         from app import jobs
         app = server.App(self.dir)
@@ -656,6 +839,23 @@ class WaitingCancel(Folder):
                 self.assertEqual(len(app.queue.waiting), 1)
                 app.queue.act("cancel", active.id)
                 self.assertTrue(active.cancel.is_set())
+            finally:
+                app.library.close()
+        asyncio.run(run())
+
+    def test_cancelling_operation_allows_new_submission(self):
+        async def run():
+            app=server.App(self.dir)
+            q=app.queue
+            try:
+                key="abc123abc123:again:1"
+                first=q.submit({"prompt":"fixture"},origin=key)
+                q.current=q.waiting.popleft()
+                q.act("cancel",q.current.id)
+                self.assertNotIn(key,q.operations())
+                second=q.submit({"prompt":"fixture"},origin=key)
+                self.assertNotEqual(second,first)
+                self.assertEqual(q.operations()[key],second)
             finally:
                 app.library.close()
         asyncio.run(run())

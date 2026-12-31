@@ -20,6 +20,7 @@ const entries=computed(()=>galleryEntries(found.v,{collapsed:grouping.v,expanded
 const displayed=computed(()=>entries.v.map(e=>e.pic));
 const shownEntries=computed(()=>new Map(entries.v.map(e=>[e.pic.uid,e])));
 let selectionOrigin=null,pendingReveal=null,rangeAnchor=null;
+let clearGridCursor=()=>{},currentGridCursor=()=>null;
 const contextKey=()=>`${query.peek()}|${place.peek()}|${shape.peek()}|${made.peek()}|${span.peek()}|${sort.peek()}`;
 function beginSelection(uid,focus=null){
   if(!selectionActive.peek()){
@@ -36,6 +37,10 @@ function endSelection(){
   if(!selectionActive.peek())return;
   pendingReveal=familySelection.peek()&&selectionOrigin?.context===contextKey()?{...selectionOrigin,restore:true}:null;
   rangeAnchor=null;selectionOrigin=null;selecting.v=false;selected.v=new Set();
+}
+function discardSelected(targets){
+  endSelection();pendingReveal=null;rangeAnchor=null;clearGridCursor();
+  return discard(targets);
 }
 function eligibleSelection(){const allowed=new Set(found.peek().map(p=>p.uid));return [...selected.peek()].filter(uid=>allowed.has(uid));}
 
@@ -114,6 +119,7 @@ function grid() {
   const box = h('div.grid', { tabIndex: 0, role: 'listbox', 'aria-multiselectable': 'true', 'aria-label': t('絵の一覧') }, field);
   const width = signal(0);
   const cursor=signal(null),returnCursor=signal(null);
+  clearGridCursor=()=>{cursor.v=null;returnCursor.v=null;};currentGridCursor=()=>cursor.peek();
   const tiles = new Map();
   let rows = [];
   let height = 0;
@@ -301,7 +307,7 @@ function grid() {
     if(pendingReveal){
       const request=pendingReveal;pendingReveal=null;
       let i=list.findIndex(p=>p.uid===request.uid);
-      if(i<0){const root=familyRoot(request.uid);i=entries.peek().findIndex(e=>e.root===root);}
+      if(i<0&&get(request.uid)&&!get(request.uid).trashed){const root=familyRoot(request.uid);i=entries.peek().findIndex(e=>e.root===root);}
       const row=rows.find(r=>!r.head&&r.a<=i&&i<r.b);
       if(request.restore)box.scrollTop=request.scroll;
       else if(row)box.scrollTop=Math.max(0,Math.min(row.y,row.y+row.h/2-box.clientHeight*.45));
@@ -393,6 +399,7 @@ function grid() {
     const returned=!!lastViewing&&!opened&&view.peek()==='browse';
     lastViewing=opened;
     if(!uid)return;
+    const prior=get(uid);if(!prior||!!prior.trashed!==(place.peek()==='trash')){clearGridCursor();return;}
     let target=current.has(uid)?uid:null;
     if(!target&&grouping.peek()){
       const root=familyRoot(uid);
@@ -419,7 +426,7 @@ function selectionBar() {
       iconButton('folder', t('アルバムに入れる'), (e) => albumMenu(e.currentTarget, uids(), { side: 'above' })),
       () => (selected.v.size === 2 ? button('compare', t('比べる'), () => { const [a,b]=uids();if(a&&b)openCompare(get(a),get(b)); }) : null),
       iconButton('down', t('まとめて保存(ZIP)'), (e) => menu(e.currentTarget, [{ icon: 'down', text: t('そのまま保存'), act: () => download(uids()) }, { icon: 'down', text: t('設定情報を外して保存'), act: () => download(uids(), true) }], { side: 'above' })),
-      iconButton('trash', t('ゴミ箱へ (Del)'), () => { const targets=uids();none();discard(targets); })]),
+      iconButton('trash', t('ゴミ箱へ (Del)'), () => { const targets=uids();discardSelected(targets); })]),
       button(null, t('すべて選ぶ'), () => { beginSelection(found.peek()[0]?.uid);selected.v = new Set(found.peek().map((p) => p.uid)); }, { class: 'btn quiet' })),
     iconButton('x', t('選択をやめる (Esc)'), none, { class: 'ib selbar-close' }));
 }
@@ -427,15 +434,18 @@ function selectionBar() {
 // keys that work on the chosen pictures, or on the one under the cursor
 export function browseKey(e) {
   stopGridMotion?.();
-  const at = document.querySelector('.tile.cursor')?.dataset.uid;
+  const cursor=currentGridCursor();
+  const at=cursor&&[...document.querySelectorAll('.tile.cursor')].some(el=>el.dataset.uid===cursor)?cursor:null;
   const uids=selectionActive.peek()?eligibleSelection():at&&found.peek().some(p=>p.uid===at)?[at]:[];
   const k = e.key.toLowerCase();
+  if(e.isComposing||e.keyCode===229)return false;
+  if(e.repeat&&['delete','backspace'].includes(k))return true;
   if ((e.ctrlKey || e.metaKey) && k === 'a') { if(!displayed.peek().length)return true;if(grouping.peek()){const uid=at||displayed.peek()[0]?.uid;if(uid)beginSelection(uid,uid);return true;} beginSelection(displayed.peek()[0]?.uid);selected.v = new Set(displayed.peek().map((p) => p.uid)); return true; }
   if (e.key==='Escape'&&selectionActive.peek()){endSelection();return true;}
   if (e.ctrlKey || e.metaKey || e.altKey || !uids.length) return false;
   if (!selected.peek().size && (shownEntries.peek().get(at)?.count || 0) > 1) return false;
   if (k === 'f') favourite(uids, !uids.every((u) => get(u)?.fav));
-  else if ((e.key === 'Delete' || e.key === 'Backspace') && place.peek() !== 'trash') { endSelection();discard(uids); } else if (k === 'c' && uids.length === 2) openCompare(get(uids[0]), get(uids[1]));
+  else if ((e.key === 'Delete' || e.key === 'Backspace') && place.peek() !== 'trash') { discardSelected(uids); } else if (k === 'c' && uids.length === 2) openCompare(get(uids[0]), get(uids[1]));
   else if (k === 's') download(uids);
   else if (k === 'r' && uids.length === 1) reuse(get(uids[0]));
   else if (k === 'g' && uids.length === 1) again(get(uids[0]));

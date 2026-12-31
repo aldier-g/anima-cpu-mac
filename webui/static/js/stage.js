@@ -36,13 +36,14 @@ export function closeHomeFamily(){
   return true;
 }
 export function moveHome(by){
-  const uid=focus.peek();
-  if(!groupDisplay.peek()){const all=live(),i=all.findIndex(p=>p.uid===uid);if(i>=0&&all[i+by])focus.v=all[i+by].uid;return;}
+  const uid=focus.peek(), hadFocus=!!document.activeElement?.closest('.strip .mini');
+  const follow=()=>{if(hadFocus)requestAnimationFrame(()=>document.querySelector('.strip .mini[aria-current="true"]')?.focus({preventScroll:true}));};
+  if(!groupDisplay.peek()){const all=live(),i=all.findIndex(p=>p.uid===uid);if(i>=0&&all[i+by]){focus.v=all[i+by].uid;follow();}return;}
   const entries=homeEntries.peek();
   const index=entries.findIndex(e=>e.members.some(p=>p.uid===uid));
   if(index<0)return;
   const next=entries[index+by];
-  if(next)homeFamily.peek()?look(next.pic.uid,'pinned'):pin(next.pic.uid);
+  if(next){homeFamily.peek()?look(next.pic.uid,'pinned'):pin(next.pic.uid);follow();}
 }
 effect(()=>{
   const enabled=groupDisplay.v,root=homeFamily.v,members=homeMembers.v;

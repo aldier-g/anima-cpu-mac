@@ -102,6 +102,8 @@ function keys(e) {
     if(k==='b'&&view.peek()==='draw'&&closeHomeFamily()){e.preventDefault();return;}
     if(k==='q'&&queueShortcut()){e.preventDefault();return;}
   }
+  if(e.repeat&&['delete','backspace'].includes(k)){e.preventDefault();return;}
+  if(e.isComposing||e.keyCode===229)return;
   if (mod && k === 'z') { e.preventDefault(); undo(); return; }
   if (view.peek() === 'browse' && browseKey(e)) { e.preventDefault(); return; }
   if (mod || e.altKey) return;

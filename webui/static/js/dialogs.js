@@ -153,7 +153,7 @@ export const openPalette = panel(() => {
     } });
   const el = dialog(t('なんでも検索'), h('div.palette', h('div.palette-top', icon('search', 20), input, h('kbd', 'Esc')),
     h('div.palette-list', { role: 'listbox' }, () => list.v.map((o, i) => h('button', { type: 'button', role: 'option', class: () => (at.v === i ? 'on' : ''), 'aria-selected': () => (at.v === i ? 'true' : 'false'), onclick: o.act, ref: (b) => effect(() => { if (at.v === i) b.scrollIntoView({ block: 'nearest' }); }) }, icon(o.icon), h('span', o.text), o.note && h('small', o.note), o.key && h('kbd', key(o.key))))),
-    () => (pictures.v.length ? h('div.palette-pics', pictures.v.slice(0, 14).map((p) => h('button', { type: 'button', title: p.prompt, onclick: go(() => openViewer(pictures.peek(), p.uid)) }, h('img', { src: `/thumb/${p.uid}`, alt: '' })))) : null)), { cls: 'palette-dlg' });
+    () => (pictures.v.length ? h('div.palette-pics', pictures.v.slice(0, 14).map((p) => h('button', { type: 'button', title: p.prompt, onclick: go(() => openViewer(pictures.peek(),p.uid,null,"custom")) }, h('img', { src: `/thumb/${p.uid}`, alt: '' })))) : null)), { cls: 'palette-dlg' });
   input.focus();
 });
 

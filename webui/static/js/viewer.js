@@ -14,7 +14,7 @@ export const viewing = signal(null);
 const info = signal(stored('info') ?? true);
 effect(() => stored('info', info.v));
 let list = [];
-let scope = 'library', trashScope = false, directGroup = null;
+let scope = 'library', trashScope = false, directGroup = null, scopeUids=[];
 const listChanged = signal(0);
 const expandedRoot = signal(null);
 let filmEntries = [];
@@ -58,7 +58,7 @@ function fetchPicture(uid) {
 }
 
 export function openViewer(from, uid, source, fromScope = 'library', entry = null) {
-  scope = fromScope; trashScope = !!get(uid)?.trashed;
+  scope = fromScope; scopeUids=fromScope==='custom'?from.map(p=>p.uid):[]; trashScope = !!get(uid)?.trashed;
   directGroup = entry?.count > 1 ? entry.root : null;
   expandedRoot.v = directGroup;
   list = [...from];
@@ -210,12 +210,12 @@ const build = panel(() => {
     if (!uid) return;
     const selected = get(uid);
     if (!selected || (!!selected.trashed !== trashScope)) return;
-    const base = scope === 'browse' ? found.v : live();
+    const base = scope === 'browse' ? found.v : scope==='custom'?scopeUids.map(get).filter(p=>p&&!!p.trashed===trashScope):live();
     const keyOf = p => p.trashed ? p.uid : familyRoot(p.uid) || p.uid;
     let entries = [];
     if (group) {
       let members = all.get(group) || [], allowed = null;
-      if (directGroup && scope === 'browse') {
+      if (directGroup && scope === 'browse' || scope==='custom') {
         allowed = new Set(base.map(p => p.uid));
         members = members.filter(p => allowed.has(p.uid));
         // A favorite/album change may remove the image currently on screen
@@ -235,12 +235,13 @@ const build = panel(() => {
         const root = keyOf(p);
         if (seen.has(root)) continue;
         seen.add(root);
-        const members = !p.trashed && all.get(root) || [p];
+        const family=!p.trashed && all.get(root) || [p];
+        const members=scope==='custom'?family.filter(m=>eligible.has(m.uid)||m.uid===uid):family;
         const pic = scope === 'browse' && root !== familyRoot(uid) ? members.find(m => eligible.has(m.uid)) || p : members[0];
         entries.push({root, pic, count:members.length, members});
       }
-      if (scope !== 'browse' || sort.v === 'new') entries.sort((a,b) => byNewest(a.pic,b.pic));
-      else if (sort.v === 'old') entries.sort((a,b) => byNewest(b.pic,a.pic));
+      if (scope === 'library' || scope==='browse'&&sort.v === 'new') entries.sort((a,b) => byNewest(a.pic,b.pic));
+      else if (scope==='browse'&&sort.v === 'old') entries.sort((a,b) => byNewest(b.pic,a.pic));
     }
     const next = entries.map(e => !group && e.members?.some(p => p.uid === uid) ? selected : e.pic);
     if (entries.length !== filmEntries.length || entries.some((e,i) => e.pic.uid !== filmEntries[i]?.pic.uid || e.count !== filmEntries[i]?.count || e.outside !== filmEntries[i]?.outside) || next.some((p,i) => p?.uid !== list[i]?.uid)) {
@@ -379,7 +380,7 @@ const build = panel(() => {
     const group = expandedRoot.peek(), uid = viewing.peek();
     const next = list.filter(p => p.uid !== uid && get(p.uid) && !!get(p.uid).trashed === trashScope);
     if (next.length) { viewing.v = next[clamp(i,0,next.length-1)].uid; return; }
-    if (!group && !trashScope) {
+    if (!group && !trashScope&&scope!=='custom') {
       const same = groups.peek().get(familyRoot(uid));
       if (same?.length) { viewing.v = same[0].uid; return; }
     }
@@ -388,7 +389,7 @@ const build = panel(() => {
       expandedRoot.v = null;
       const fallback = backState?.uid && get(backState.uid);
       backState = null;
-      const remaining = scope === 'browse' ? found.peek() : live();
+      const remaining = scope==='browse'?found.peek():scope==='custom'?scopeUids.map(get).filter(p=>p&&!p.trashed):live();
       if (fallback && !fallback.trashed && fallback.uid !== uid) { viewing.v = fallback.uid; return; }
       if (remaining.length) { viewing.v = remaining[0].uid; return; }
     }
@@ -402,7 +403,7 @@ const build = panel(() => {
     if (other && other.uid !== viewing.peek()) openCompare(other, picture.peek()); else toast(t('比べる相手がありません'));
   }
   function keys(e) {
-    if (e.target.closest?.('input, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.isComposing||e.keyCode===229||e.target.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target.closest?.('button') && (e.key === ' ' || e.key === 'Enter')) return;
     const k = e.key.toLowerCase();
     if ([...document.querySelectorAll('dialog[open]')].at(-1) !== el) return; // something is open above
@@ -427,7 +428,7 @@ const build = panel(() => {
       if(handled){e.preventDefault();e.stopPropagation();return;}
     }
     const p = picture.peek();
-    if((unsafe()&&!['arrowright','arrowleft','home','end','i','z',' '].includes(k))||(fullUnsafe()&&['c','s'].includes(k))){e.preventDefault();e.stopPropagation();return;}
+    if((unsafe()&&['f','r','g','delete','backspace','c','s'].includes(k))||(fullUnsafe()&&['c','s'].includes(k))||(e.repeat&&['delete','backspace'].includes(k))){e.preventDefault();e.stopPropagation();return;}
     const act = { arrowright: () => step(1), arrowleft: () => step(-1), home: () => step(-1e9), end: () => step(1e9), f: () => favourite([p.uid], !p.fav), i: () => { info.v = !info.peek(); }, c: compare, s: () => download([p.uid]),
       delete: bin, backspace: bin, r: () => { reuse(p); closeViewer(); }, g: () => again(p), z: () => { const a = area(); toggleZoom(a.left + a.width / 2, a.top + a.height / 2); }, ' ': play }[k];
     if (act) { e.preventDefault(); e.stopPropagation(); act(); }

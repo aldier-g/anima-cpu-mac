@@ -44,7 +44,7 @@ export async function api(path, body, raw) {
   let res;
   try { res = await fetch(path, options); } catch { throw new Error(t('サーバーにつながりません。起動しているか確認してください')); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(t(data.error || '') || `HTTP ${res.status}`);
+  if (!res.ok) { const error=new Error(t(data.error||'')||`HTTP ${res.status}`);error.status=res.status;error.code=data.error;throw error; }
   return data;
 }
 
@@ -76,13 +76,15 @@ function unpack(data) {
     return o;
   });
 }
-let syncing = null;
+let syncing = null,libraryGeneration=0;
 export function sync(want = Infinity) {
   if (want <= pictures.rev) return Promise.resolve();
   if (syncing) return syncing.then(() => Number.isFinite(want) && pictures.rev < want ? sync(want) : undefined);
+  const generation=libraryGeneration;
   syncing ||= (async () => {
     try {
       const data = await api(`/api/images${pictures.rev ? `?since=${pictures.rev}` : ''}`);
+      if(generation!==libraryGeneration)return;
       const rows = unpack(data);
       if (data.since) {
         for (const uid of data.gone) pictures.byId.delete(uid);
@@ -99,6 +101,10 @@ export function sync(want = Infinity) {
   })();
   return syncing;
 }
+function refreshLibrary() {
+  libraryGeneration++;pictures.rev=0;
+  return syncing?syncing.then(()=>sync()):sync();
+}
 export const live = () => pictures.all.filter((p) => !p.trashed);
 
 export async function favourite(uids, fav) {
@@ -114,14 +120,15 @@ export async function discard(uids) {
   changedAt.v++;
   try {
     const { done } = await api('/api/images/trash', { uids });
-    undoable.push(done);
-    toast(done.length > 1 ? t('{n}枚をゴミ箱に移しました', { n: done.length }) : t('ゴミ箱に移しました'), { label: t('元に戻す'), action: undo, ms: 8000 });
-  } catch (e) { failed(e); pictures.rev = 0; sync(); }
+    if(done.length)undoable.push(done);
+    if(done.length!==uids.length){await refreshLibrary();toast(t('一部の画像はゴミ箱に移せませんでした'),{kind:'bad',...(done.length?{label:t('元に戻す'),action:undo}:{}),ms:8000});}
+    else toast(done.length > 1 ? t('{n}枚をゴミ箱に移しました', { n: done.length }) : t('ゴミ箱に移しました'), { label: t('元に戻す'), action: undo, ms: 8000 });
+  } catch (e) { failed(e);refreshLibrary(); }
 }
 export async function undo() {
   const uids = undoable.pop();
   if (!uids) return;
-  try { await api('/api/images/restore', { uids }); toast(t('元に戻しました')); } catch (e) { failed(e); }
+  try { const {done}=await api('/api/images/restore',{uids});if(done.length!==uids.length){await refreshLibrary();toast(t('一部の画像は元に戻せませんでした'),{kind:'bad'});}else toast(t('元に戻しました')); } catch (e) { failed(e); }
 }
 export async function albumAct(action, uids, album, name) {
   try { return (await api('/api/images/album', { action, uids, album, name })).album; } catch (e) { failed(e); return null; }
@@ -140,7 +147,12 @@ function open(watching) {
   source = new EventSource(url);
   sourceFor = url;
   const handle = {
-    hello(d) { online.v = true; engine.v = d.engine; setQueue(d.queue); sync(d.rev); },
+    hello(d) { online.v=true;engine.v=d.engine;
+      const restarted=queue.peek().epoch&&queue.peek().epoch!==d.queue.epoch;
+      if(restarted){libraryGeneration++;pictures.rev=0;}
+      setQueue(d.queue);
+      if(restarted&&syncing)syncing.then(()=>sync());else sync(restarted?Infinity:d.rev);
+    },
     queue: setQueue,
     progress(d) { progress.v = { ...d, at: performance.now() }; },
     engine(d) { engine.v = d; },
@@ -234,7 +246,9 @@ export function values() {
   for (const k in form) out[k] = form[k].peek();
   return out;
 }
-export const editSource = signal(null);
+const savedEdit=stored('editSource');
+export const editSource=signal(savedEdit&&typeof savedEdit.uid==='string'&&/^[0-9a-f]{12}$/.test(savedEdit.uid)&&typeof savedEdit.input==='string'&&/^[0-9a-f]{12}\.(png|jpg|webp)$/.test(savedEdit.input)?savedEdit:null);
+effect(()=>stored('editSource',editSource.v));
 export function fill(params, { seed = true, inputs = true } = {}) {
   if (inputs) editSource.v = null;
   const base = defaults();
@@ -284,6 +298,13 @@ export async function draw(extra = {}) {
     if (deduplicated) jobs.deduplicated = true;
     document.dispatchEvent(new CustomEvent('drawing', { detail: { jobs, idle } }));
     return jobs;
-  } catch (e) { if (extra.origin) throw e; failed(e); return null; }
+  } catch (e) {
+    if(body.edit_source&&e.status===409&&e.code==='edit_source_unverified'){
+      if(editSource.peek()===edit)editSource.v=null;
+      failed(new Error(t('元画像との関連付けを確認できません。元画像から「一部を直す」を選び直すか、もう一度描くと派生扱いなしで生成します。')));
+      return null;
+    }
+    if(extra.origin)throw e;failed(e);return null;
+  }
 }
 export const queueAct = (action, job) => api('/api/queue', { action, job }).catch(failed);
