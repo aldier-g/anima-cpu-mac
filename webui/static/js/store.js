@@ -5,6 +5,28 @@ export const server = signal(null);       // /api/state
 export const settings = signal({});
 export const queue = signal({ current: null, waiting: [], count: 0, left: 0, paused: false });
 export const progress = signal(null);     // of the picture being drawn
+export const queueFeedback = signal(null); // short-lived receipt/outcome, not a second queue
+let queueFeedbackTimer = 0;
+const terminalReceipts = new Map();
+const terminalKinds = new Set(['done', 'error', 'cancelled']);
+export function showQueueFeedback(kind, text, jobId = null, ms = 2400) {
+  const stamp = performance.now();
+  if (jobId !== null && terminalKinds.has(kind)) {
+    terminalReceipts.delete(jobId);
+    terminalReceipts.set(jobId, stamp);
+    if (terminalReceipts.size > 32) terminalReceipts.delete(terminalReceipts.keys().next().value);
+  }
+  clearTimeout(queueFeedbackTimer);
+  queueFeedback.v = { kind, text, jobId, stamp };
+  queueFeedbackTimer = setTimeout(() => { queueFeedback.v = null; }, ms);
+}
+export function acknowledgePictureJobs(jobs, started) {
+  const now = performance.now();
+  for (const [id, stamp] of terminalReceipts) if (now - stamp > 30000) terminalReceipts.delete(id);
+  const last = queueFeedback.peek();
+  if (jobs.some((id) => terminalReceipts.has(id)) || (last && terminalKinds.has(last.kind) && last.stamp >= started)) return;
+  showQueueFeedback('accepted', t('待ち列に追加しました'));
+}
 export const engine = signal({ state: 'off' });
 export const monitor = signal(null);
 export const history = [];                // of the monitor, for its curve
@@ -57,6 +79,7 @@ function unpack(data) {
 let syncing = null;
 export function sync(want = Infinity) {
   if (want <= pictures.rev) return Promise.resolve();
+  if (syncing) return syncing.then(() => Number.isFinite(want) && pictures.rev < want ? sync(want) : undefined);
   syncing ||= (async () => {
     try {
       const data = await api(`/api/images${pictures.rev ? `?since=${pictures.rev}` : ''}`);
@@ -128,8 +151,9 @@ function open(watching) {
     settings(d) { settings.v = d; },
     scan(d) { scanning.v = d.done < d.total ? d : null; },
     notice(d) { toast(t(d.text)); },
-    done() { drawn.v++; },
-    failed() {}, cancelled() {},
+    done(d) { drawn.v++; showQueueFeedback('done', t('生成が完了しました'), d.id); },
+    failed(d) { showQueueFeedback('error', d.message || t('生成に失敗しました'), d.id, 8000); },
+    cancelled(d) { showQueueFeedback('cancelled', t('中止しました'), d.id); },
   };
   for (const [name, fn] of Object.entries(handle)) {
     source.addEventListener(name, (e) => { const d = JSON.parse(e.data); fn(d); for (const l of listeners[name] || []) l(d); });
@@ -137,8 +161,18 @@ function open(watching) {
   source.onerror = () => { online.v = false; if (source && source.readyState === 2) setTimeout(connect, 2000); };
 }
 function setQueue(q) {
+  if (queue.peek().epoch && q.epoch !== queue.peek().epoch) {
+    terminalReceipts.clear();
+    clearTimeout(queueFeedbackTimer);
+    queueFeedback.v = null;
+    progress.v = null;
+  }
   queue.v = q;
   progress.v = q.current && { ...q.current.progress, at: performance.now() };
+  // A concurrent library fetch may have begun before the image was added.
+  const want = Math.max(0, ...Object.values(q.results || {}).map(r => r.rev || 0));
+  if (pictures.rev < want) sync(want).then(() => { if (pictures.rev < want) return sync(want); });
+
 }
 export function connect() {
   const seen = document.visibilityState === 'visible';
@@ -200,7 +234,9 @@ export function values() {
   for (const k in form) out[k] = form[k].peek();
   return out;
 }
+export const editSource = signal(null);
 export function fill(params, { seed = true, inputs = true } = {}) {
+  if (inputs) editSource.v = null;
   const base = defaults();
   for (const k in form) {
     if (k === 'seed' && !seed) continue;
@@ -239,12 +275,15 @@ const ask = later(async () => {
 }, 30);
 
 export async function draw(extra = {}) {
-  const body = { params: { ...values(), ...extra.params }, count: extra.count ?? (endless.peek() ? 1 : count.peek()), repeat: extra.repeat ?? endless.peek(), variants: extra.variants };
+  const body = { params: { ...values(), ...extra.params }, count: extra.count ?? (endless.peek() ? 1 : count.peek()), repeat: extra.repeat ?? endless.peek(), variants: extra.variants, origin: extra.origin };
+  const edit = editSource.peek();
+  if (!body.origin && edit && body.params.init === edit.input && body.params.mask && !extra.params?.init) body.edit_source = edit.uid;
   const idle = !queue.peek().current;
   try {
-    const { jobs } = await api('/api/generate', body);
+    const { jobs, deduplicated } = await api('/api/generate', body);
+    if (deduplicated) jobs.deduplicated = true;
     document.dispatchEvent(new CustomEvent('drawing', { detail: { jobs, idle } }));
     return jobs;
-  } catch (e) { failed(e); return null; }
+  } catch (e) { if (extra.origin) throw e; failed(e); return null; }
 }
 export const queueAct = (action, job) => api('/api/queue', { action, job }).catch(failed);

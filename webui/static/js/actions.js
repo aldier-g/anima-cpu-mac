@@ -1,6 +1,6 @@
 // What can be done with a picture, wherever it is shown.
-import { t, duration } from './core.js';
-import { api, failed, toast, form, fill, pictures, view, discard, albums, albumAct, server, draw, values, replaced } from './store.js';
+import { t, duration, signal } from './core.js';
+import { api, failed, toast, form, fill, pictures, view, discard, albums, albumAct, server, draw, values, replaced, queue, acknowledgePictureJobs, showQueueFeedback } from './store.js';
 import { menu, ask } from './controls.js';
 import { usePicture } from './pickers.js';
 import { openTable, isTable } from './table.js';
@@ -44,31 +44,59 @@ export async function reuse(p, { seed = true } = {}) {
     replaced(was, seed ? t('設定を読み込みました(シードも同じです)') : t('設定を読み込みました'));
   } catch (e) { failed(e); }
 }
-export async function again(p, count = 1) {
+export const pictureRequests = signal(new Set());
+const requestKey = (p, kind, count = 1) => `${p.uid}:${kind}:${count}`;
+export const pictureBusy = (p, kind, count = 1) => { const key = requestKey(p, kind, count); return pictureRequests.v.has(key) || !!queue.v.operations?.[key]?.length; };
+async function pictureRequest(p, kind, run, count = 1) {
+  const key = requestKey(p, kind, count);
+  if (pictureBusy(p, kind, count)) return null;
+  pictureRequests.v = new Set([...pictureRequests.peek(), key]);
+  const started = performance.now();
   try {
-    const s = await settingsOf(p);
-    const jobs = await draw({ params: { ...s, seed: -1 }, count, repeat: false });
-    if (jobs) toast(t('同じ設定で、もう{n}枚描きます', { n: count }));
-  } catch (e) { failed(e); }
+    const jobs = await run(key);
+    if (jobs?.length) {
+      // Fast jobs can finish before the POST response; keep their actual outcome.
+      if (jobs.deduplicated) showQueueFeedback('accepted', t('同じ操作は既に待ち列にあります'));
+      else acknowledgePictureJobs(jobs, started);
+      if (!document.querySelector('.viewer[open]')) toast(t(jobs.deduplicated ? '同じ操作は既に待ち列にあります' : '待ち列に追加しました'));
+    } else showQueueFeedback('error', t('待ち列に追加できませんでした'), null, 5000);
+    return jobs;
+  } catch (e) {
+    if (!document.querySelector('.viewer[open]')) failed(e);
+    showQueueFeedback('error', e.message || t('待ち列に追加できませんでした'), null, 8000);
+    return null;
+  } finally {
+    const remaining = new Set(pictureRequests.peek());
+    remaining.delete(key);
+    pictureRequests.v = remaining;
+  }
 }
-export async function redraw(p, { strength, scale = 1, steps, done }) {
-  try {
+export function again(p, count = 1) {
+  return pictureRequest(p, 'again', async (origin) => {
+    const s = await settingsOf(p);
+    const jobs = await draw({ params: { ...s, seed: -1 }, count, repeat: false, origin });
+    return jobs;
+  }, count);
+}
+export function redraw(p, { strength, scale = 1, steps, done }) {
+  return pictureRequest(p, scale > 1 ? 'upscale' : 'vary', async (origin) => {
     const s = await settingsOf(p);
     const { name } = await api('/api/use', { uid: p.uid, as: 'init' });
     const fit = (n) => Math.min(2048, Math.round(n * scale / 32) * 32);
-    const jobs = await draw({ params: { ...s, init: name, mask: '', init_strength: strength, steps, sigmas: '', width: fit(p.w), height: fit(p.h), seed: scale > 1 && p.seed !== null ? p.seed : -1 }, count: 1, repeat: false });
-    if (jobs) toast(done);
-  } catch (e) { failed(e); }
+    const jobs = await draw({ params: { ...s, init: name, mask: '', init_strength: strength, steps, sigmas: '', width: fit(p.w), height: fit(p.h), seed: scale > 1 && p.seed !== null ? p.seed : -1 }, count: 1, repeat: false, origin });
+    return jobs;
+  });
 }
 export const upscaled = (p) => [Math.min(2048, Math.round(p.w * 1.5 / 32) * 32), Math.min(2048, Math.round(p.h * 1.5 / 32) * 32)];
 export const canUpscale = (p) => { const [w, h] = upscaled(p); return p.kind !== 'upscale' && w * h <= 4200000 && w > p.w; };
 export const upscale = (p) => redraw(p, { strength: 0.35, scale: 1.5, steps: 2, done: t('1.5倍の大きさで描き込みます') });
 export const canEsrgan = (p) => server.peek()?.esrgan && p.png && p.bytes <= 32 * 1024 * 1024 && !p.trashed && p.w > 0 && p.h > 0 && Math.max(p.w, p.h) <= 1216 && p.w * p.h <= 832 * 1216;
-export async function esrgan(p) {
-  try {
-    await api('/api/upscale', { uid: p.uid });
-    toast(t('RealESRGAN 4倍拡大を待ち列に追加しました'));
-  } catch (e) { failed(e); }
+export function esrgan(p) {
+  return pictureRequest(p, 'esrgan', async () => {
+    const { jobs, deduplicated } = await api('/api/upscale', { uid: p.uid });
+    if (deduplicated) jobs.deduplicated = true;
+    return jobs;
+  });
 }
 export const vary = (p) => redraw(p, { strength: 0.6, steps: 4, done: t('この絵を少し変えて描きます') });
 
@@ -116,19 +144,19 @@ export function albumMenu(anchor, uids, options) {
 export function pictureMenu(anchor, p, { after, pick } = {}) {
   const act = (fn) => () => { fn(); after?.(); };
   if (p.trashed) {
-    return menu(anchor, [{ icon: 'undo', text: t('元に戻す'), act: act(() => api('/api/images/restore', { uids: [p.uid] }).catch(failed)) }, { icon: 'trash', text: t('完全に消す…'), danger: true, act: () => purge([p.uid]) }]);
+    return menu(anchor, [{ icon: 'undo', text: t('元に戻す'), act: act(() => api('/api/images/restore', { uids: [p.uid] }).catch(failed)) }, { icon: 'trash', text: t('完全削除…'), danger: true, act: () => purge([p.uid]) }]);
   }
   return menu(anchor, [
     pick ? { icon: 'check', text: t('選ぶ'), act: pick } : null,
     p.kind !== 'upscale' ? { icon: 'sliders', text: t('この設定を読み込む'), key: 'R', act: act(() => reuse(p)) } : null,
-    p.kind !== 'upscale' ? { icon: 'dice', text: t('同じ設定でもう1枚'), key: 'G', act: act(() => again(p)) } : null,
-    p.kind !== 'upscale' ? { icon: 'wand', text: t('少し変えて描く'), act: act(() => vary(p)) } : null,
+    p.kind !== 'upscale' ? { icon: 'dice', text: t('同じ設定でもう1枚'), key: 'G', disabled: pictureBusy(p, 'again'), act: () => again(p) } : null,
+    p.kind !== 'upscale' ? { icon: 'wand', text: t('少し変えて描く'), disabled: pictureBusy(p, 'vary'), act: () => vary(p) } : null,
     isTable(p) ? { icon: 'table', text: t('比較表で見る'), act: () => openTable(p.batch) } : null,
-    canUpscale(p) ? { icon: 'upscale', text: t('高精細化({x})', { x: upscaled(p).join('×') }), act: act(() => upscale(p)) } : null,
-    canEsrgan(p) ? { icon: 'upscale', text: t('RealESRGAN 4倍拡大・PNG ({x})', { x: [p.w * 4, p.h * 4].join('×') }), act: act(() => esrgan(p)) } : null,
+    canUpscale(p) ? { icon: 'upscale', text: t('高精細化({x})', { x: upscaled(p).join('×') }), disabled: pictureBusy(p, 'upscale'), act: () => upscale(p) } : null,
+    canEsrgan(p) ? { icon: 'upscale', text: t('RealESRGAN 4倍拡大・PNG ({x})', { x: [p.w * 4, p.h * 4].join('×') }), disabled: pictureBusy(p, 'esrgan'), act: () => esrgan(p) } : null,
     '-',
-    server.peek().snapref ? { icon: 'person', text: t('この子を別の場面で描く'), act: act(() => usePicture(p, 'ref')) } : null,
-    { icon: 'pencil', text: t('下絵にする・一部を直す'), act: act(() => usePicture(p, 'init')) },
+    server.peek().snapref ? { icon: 'person', text: t('この子を別の場面で描く'), act: act(() => usePicture(p, 'ref', {newReference:true})) } : null,
+    { icon: 'pencil', text: t('下絵にする・一部を直す'), act: act(() => usePicture(p, 'init', {edit:true})) },
     '-',
     { icon: 'folder', text: t('アルバムに入れる…'), act: () => albumMenu(anchor, [p.uid]) },
     { icon: 'copy', text: t('プロンプトをコピー'), act: () => copyText(p.prompt) },
@@ -136,10 +164,11 @@ export function pictureMenu(anchor, p, { after, pick } = {}) {
     { icon: 'down', text: t('保存'), key: 'S', act: () => download([p.uid]) },
     { icon: 'down', text: t('設定情報を外して保存'), act: () => download([p.uid], true) },
     '-',
-    { icon: 'trash', text: t('ゴミ箱へ'), key: 'Del', danger: true, act: act(() => discard([p.uid])) }]);
+    { icon: 'trash', text: t('ゴミ箱へ'), key: 'Del', danger: true, act: act(() => discard([p.uid])) },
+    { icon: 'trash', text: t('完全削除…'), danger: true, act: () => purge([p.uid], true) }]);
 }
-export async function purge(uids) {
-  if (!await ask(t('完全に消しますか?'), { text: t('{n}枚の画像ファイルを消します。元に戻せません。', { n: uids.length }), ok: t('消す'), danger: true })) return;
-  try { const r = await api('/api/images/purge', { uids }); toast(t('{n}枚を消しました', { n: r.done })); } catch (e) { failed(e); }
+export async function purge(uids, direct = false) {
+  if (!await ask(t('完全に消しますか?'), { text: t('{n}枚の画像ファイルを消します。元に戻せません。', { n: uids.length }), ok: t('完全削除'), danger: true })) return;
+  try { const r = await api('/api/images/purge', { uids, direct }); toast(t('{n}枚を消しました', { n: r.done })); if (r.done < uids.length) toast(t('一部の画像は削除できませんでした')); } catch (e) { failed(e); }
 }
 export const facts = (p) => [`${p.w} × ${p.h}`, p.steps && t('{n}ステップ', { n: p.steps }), p.seconds && duration(p.seconds)].filter(Boolean).join(' ・ ');

@@ -1,5 +1,22 @@
 // English texts, by their Japanese original. Loaded only when the page is shown in English.
 export default {
+  '元画像からの派生':'Related to original', '元画像は対象外':'Original outside filter', '元画像なし':'Original unavailable', '展開して選ぶ':'Expand and select', '派生':'Derived', '絵を選んでください':'Select pictures',
+  '画像を読み込み中…':'Loading picture…', '再試行':'Retry',
+  '比較の境界':'Comparison divider', '縮小':'Zoom out', '拡大をリセット':'Reset zoom',
+  '対象外': 'Outside', '絞り込み外（表示中）': 'Outside filter (currently shown)',
+  '{n}組・{m}枚': '{n} groups · {m} images', '{n}組': '{n} groups', '派生まとめ': 'Grouped', '個別表示': 'Individual', '派生をまとめる表示を切り替える': 'Toggle related image grouping', '個別表示にしてから選択してください': 'Switch to individual view to select images',
+
+  '一部修正': 'Edit',
+  '派生を展開': 'Expand related images', '派生一覧を閉じる': 'Close related images', '元画像': 'Original', '組': 'groups',
+  '再生成': 'Again', '微調整': 'Variation', '高精細': 'Refine', '派生だけ表示・解除': 'Toggle related images',
+  '拡大中（途中画像なし）': 'Upscaling (no intermediate image)', '中止中': 'Cancelling',
+  '同じ操作は既に待ち列にあります': 'This operation is already queued',
+  '作成中': 'Generating', 'プレビューを待っています': 'Waiting for preview', '最新の完成画像を見る': 'View latest finished image', '作成待ち・保存中': 'Waiting or saving',
+
+  '作成が始まりました。待ち列からは取り消せません': 'Generation has started. It cannot be removed from the queue.', '待ち列から外しました': 'Removed from the queue', '待ちを取り消せませんでした': 'Could not cancel the waiting job', '待ち列を更新しました': 'Queue updated', '待ちをすべて取り消しました': 'All waiting jobs cancelled',
+  '送信中…': 'Submitting…', '待ち列に追加しました': 'Added to the queue', '待ち列に追加できませんでした': 'Could not add to the queue', '生成が完了しました': 'Generation finished', '生成に失敗しました': 'Generation failed', '一時停止中': 'Paused',
+  '絞り込みを閉じる': 'Close filters',
+  '完全削除…': 'Delete permanently…', '完全削除': 'Delete permanently', '一部の画像は削除できませんでした': 'Some pictures could not be deleted', 'PNGを保存しています': 'Saving PNG', '4倍拡大が完了しました': '4× upscale finished', 'タイル': 'tiles',
   '拡大画像には生成設定がありません。元の画像を選んでください': 'Upscaled pictures have no generation settings. Choose the source image.', '4倍拡大・PNG': '4× upscale · PNG',
   'RealESRGAN 4倍拡大・PNG ({x})': 'RealESRGAN 4× upscale · PNG ({x})', 'RealESRGAN 4倍拡大を待ち列に追加しました': 'Queued RealESRGAN 4× upscale', '4倍拡大しています': 'Upscaling 4×',
   'Mac では軽い変換を Metal で行います。高画質は CPU を使い、時間とメモリの負担が大きくなります。8 GB の Mac では軽い変換を推奨します': 'On Mac, the tiny decoder uses Metal. The full decoder uses CPU and requires more time and memory. The tiny decoder is recommended on 8 GB Macs.',
@@ -44,6 +61,10 @@ export default {
   // computer
   パソコンの様子: 'This computer', 接続が切れました: 'Disconnected', エンジン: 'Engine', 'メモリ ': 'RAM ', メモリ: 'Memory', 'リソースの表示は設定で切ってあります': 'The display is turned off in the settings', 'CPU の温度': 'CPU temperature', '消費電力(CPU 全体)': 'Power (whole CPU)', 'GPU(使いません)': 'GPU (not used)', '混み具合(load)': 'Load', スワップ: 'Swap', ディスクの空き: 'Free disk space', 描画エンジン: 'Drawing engine', 状態: 'State', 専有メモリ: 'Its own memory', '停止中(メモリは使っていません)': 'Stopped (uses no memory)', 起動しています: 'Starting', '待機中(モデルを読み込み済み)': 'Ready (model loaded)', メモリを空ける: 'Free the memory', 'モデルをいま手放します。次の 1 枚は読み込みの分だけ長くかかります': 'Lets go of the model now. The next picture has to load it again', 'この表示の負荷: 1回 {n} ミリ秒、{s}ごと。ページを見ていない間は止まります': 'Cost of this display: {n} ms every {s}; nothing while the page is out of sight',
   // settings
+  '個別・派生まとめを切り替える': 'Toggle individual or grouped pictures', '現在の派生一覧を展開': 'Expand the current related pictures', '待ち列を表示・閉じる': 'Open or close the queue', '概要': 'About', '描く・見る共通': 'Drawing and library', '入力欄から出る・派生一覧を閉じる': 'Leave the field or close the related pictures', '最近の絵を移る': 'Move between recent pictures',
+  '選ぶ（派生の束は展開）': 'Select (expand a stack first)', '個別表示で範囲選択': 'Select a range in individual view', '全選択（派生まとめは先に展開）': 'Select all (expand grouped pictures first)', '選択をやめる': 'Clear selection',
+  '2枚選択で比べる': 'Compare two selected pictures', 'プレビュー': 'Preview', '最初・最後の絵': 'First or last picture', 'スライドショー': 'Slideshow', '前の絵と比べる': 'Compare with previous picture', '拡大・元に戻す': 'Toggle zoom',
+  '比較': 'Comparison', '拡大・縮小': 'Zoom in or out', '倍率と位置を戻す': 'Reset zoom and position', '重ねる表示の境界を動かす': 'Move the curtain divider', 'ゴミ箱から戻す・操作を取り消す': 'Restore from trash or undo an action',
   表示: 'Display', 言語: 'Language', 明るさ: 'Brightness', 暗い: 'Dark', 明るい: 'Light', リソースの表示: 'Show CPU and memory', 'CPU・メモリ・温度を上に出します。ページを見ていない間は測りません': 'CPU, memory and temperature at the top. Not measured while the page is out of sight', '測る間隔(秒)': 'Every (seconds)', 終わったら知らせる: 'Tell me when done', 音: 'Sound', 通知: 'Notification', 待ち列がすべて終わったときに知らせます: 'When everything in the queue is drawn', ブラウザで通知が許可されていません: 'The browser does not allow notifications',
   描くエンジン: 'Drawing engine', 高速: 'Fast', 標準: 'Standard', '描く絵は 1 ピクセルも変わりません。高速は AVX-512 を使い切り、大幅に速く描きます(Ryzen AI Max+ 395 で約半分の時間)': 'The pictures are the same to the pixel. The fast one makes full use of AVX-512 and is much faster (half the time on a Ryzen AI Max+ 395)', 'この CPU は高速エンジンに対応しています。ターミナルで bash tools/build_fast.sh を実行すると、同じ絵を大幅に速く描けます(Ryzen AI Max+ 395 で約半分の時間)': 'This CPU can run the fast engine: run bash tools/build_fast.sh in a terminal, and the same pictures come much faster (half the time on a Ryzen AI Max+ 395)',
   'CPU の使い方': 'Use of the CPU', 全力: 'Full', ふつう: 'Moderate', 控えめ: 'Gentle', '控えめにするほど、ほかの作業が軽くなり、描くのは遅くなります': 'The gentler, the lighter your other work and the slower the drawing', スレッド数: 'Threads', 譲る度合い: 'Give way', '大きいほど、ほかのプログラムを優先します': 'Higher gives other programs more priority (nice)', モデルを残す時間: 'Keep the model for', '自動(メモリに余裕があれば 10 分)': 'Automatic (10 min if memory allows)', 描き終わったらすぐ手放す: 'Let go at once', ずっと: 'Always', '残しておくと、次の 1 枚がすぐ始まります': 'While it is kept, the next picture starts at once', 画像への変換: 'Decoder', 軽い: 'Light', 高画質: 'High quality', '高画質は線がわずかにきれいになりますが、832×1216 で約 20 秒長くかかり、メモリを約 7 GB 使います': 'High quality gives slightly cleaner lines, for about 20 s more at 832×1216 and about 7 GB of memory', 変換を分割する: 'Decode in tiles', 'sd-cli の --vae-tiling。切っていても、メモリが足りないときは自動で分割します': '--vae-tiling of sd-cli. Even when off, tiles are used where memory is short', 'sd-cli の環境変数と同じもの': 'The environment variables of sd-cli', 省メモリ動作: 'Low memory mode', 'SD_ANIMA_LOWMEM。切る利点は通常ありません': 'SD_ANIMA_LOWMEM. There is normally no reason to turn it off', '重みに使うメモリ(MB)': 'Memory for weights (MB)', 'SD_ANIMA_RAM_MB。0 で自動。足りない分はディスクから読みます': 'SD_ANIMA_RAM_MB. 0: automatic. What does not fit is read from the disk', 'SD_FA_BF16。切ると遅くなります。対応 CPU でだけ働きます': 'SD_FA_BF16. Slower when off. Only used on CPUs that have it', 文章の空き枠を省く: 'Trim text padding', エンジンの記録を見る: 'Show the engine log', エンジンの記録: 'Engine log',

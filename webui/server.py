@@ -54,6 +54,8 @@ class App:
         self.loras = Loras(self.config)
         self.engine = Engine(self.config, lambda: self.publish("engine", self.engine.status()))
         self.thumbs = Thumbs(self.config, self._colors)
+        self.thumbs.exists = lambda uid: self.library.path(uid) is not None
+        self.edit_inputs = {}  # bounded verified /api/use source-input associations, current process only
         self.queue = Queue(self.config, self.engine, self.library, self.loras, self.thumbs, self.publish)
         self.thumbs.busy = lambda: self.queue.current is not None
         self.monitor = Monitor(str(self.config.home))
@@ -275,11 +277,13 @@ class App:
         async def _(req):
             uid = req.args[0]
             path = app.thumbs.path(uid)
+            source = library.path(uid)
+            if not source or not source.is_file():
+                raise HTTPError(404)
             if not path.exists():
-                source = library.path(uid)
-                if not source or not source.is_file():
-                    raise HTTPError(404)
                 await app.thumbs.get(uid, source)
+                if not library.path(uid):
+                    raise HTTPError(404)
                 if not path.exists():
                     return file_reply(source, cache="no-cache")
             return file_reply(path)
@@ -292,6 +296,12 @@ class App:
             if what == "fav":
                 await app.run(library.set_fav, uids, bool(body.get("fav")))
                 done = uids
+            elif what == "purge":
+                # Existing trash-only callers are preserved; direct is only the literal boolean true.
+                done = await app.run(library.purge, uids, body.get("direct") is True)
+                for uid in set(uids):
+                    if not library.path(uid):
+                        await app.thumbs.remove(uid)
             else:
                 done = await app.run(getattr(library, what), uids)
             app.publish("library", {"rev": library.rev})
@@ -340,7 +350,14 @@ class App:
             params, variants = body.get("params"), body.get("variants")
             if not isinstance(params, dict) or not (variants is None or isinstance(variants, list) and all(isinstance(v, dict) for v in variants)):
                 raise ValueError("params")
-            return reply({"jobs": queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")))})
+            origin = body.get("origin")
+            edit_source = body.get("edit_source")
+            if edit_source is not None:
+                if origin is not None or not isinstance(edit_source, str) or not isinstance(params.get("init"), str) or (edit_source, params["init"]) not in app.edit_inputs or not params.get("mask"):
+                    raise ValueError("edit_source")
+            existing = queue.in_operation(origin) if isinstance(origin, str) else []
+            jobs = queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")), origin, edit_source)
+            return reply({"jobs": jobs, **({"deduplicated": True} if existing else {})})
 
         @route("POST", "/api/upscale")
         @checked
@@ -348,7 +365,10 @@ class App:
             body = await req.json()
             if not isinstance(body, dict):
                 raise ValueError("uid")
-            return reply({"jobs": queue.submit_upscale(body.get("uid"))})
+            uid = body.get("uid")
+            existing = queue.in_operation(f"{uid}:esrgan:1") if isinstance(uid, str) else []
+            jobs = queue.submit_upscale(uid)
+            return reply({"jobs": jobs, **({"deduplicated": True} if existing else {})})
 
         @route("POST", "/api/estimate")
         @checked
@@ -415,7 +435,14 @@ class App:
             if not path or not path.is_file() or body.get("as") not in ("ref", "init"):
                 raise HTTPError(404)
             data = await app.run(path.read_bytes)
-            return reply({"name": await app.run(app._store, config.refs if body["as"] == "ref" else config.inputs, data)})
+            name = await app.run(app._store, config.refs if body["as"] == "ref" else config.inputs, data)
+            if body["as"] == "init":
+                key = (str(body.get("uid")), name)
+                app.edit_inputs.pop(key, None)
+                app.edit_inputs[key] = True
+                if len(app.edit_inputs) > 512:
+                    app.edit_inputs.pop(next(iter(app.edit_inputs)))
+            return reply({"name": name})
 
         @route("POST", "/api/inspect")
         async def _(req):

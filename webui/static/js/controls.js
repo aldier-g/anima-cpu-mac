@@ -48,21 +48,72 @@ export function textField(value, { label, placeholder = '', onset } = {}) {
   return el;
 }
 
+// Titles alone do not open on touch screens. Use a real button and the same
+// native light-dismiss popover as menus, hosted inside the active modal.
+let activeHint = null, nextHintId = 0;
+export function closeHint() {
+  const active = activeHint;
+  if (!active) return;
+  activeHint = null;
+  active.button.setAttribute('aria-expanded', 'false');
+  active.button.removeAttribute('aria-controls');
+  active.cleanup();
+  if (active.popup.el.matches(':popover-open')) active.popup.close();
+}
+export function hintButton(text) {
+  let pressedOpen = false;
+  const id = 'hint-' + ++nextHintId;
+  const el = h('button.hint', {type:'button', title:text, 'aria-label':text, 'aria-expanded':'false',
+    onpointerdown:()=>{pressedOpen=activeHint?.button===el&&activeHint.popup.el.matches(':popover-open');},
+    onpointercancel:()=>{pressedOpen=false;},
+    onclick:e=>{
+      const toggleOff=activeHint?.button===el&&activeHint.popup.el.matches(':popover-open');
+      if ((e.detail>0&&pressedOpen)||toggleOff) { pressedOpen=false;closeHint();return; }
+      pressedOpen=false;closeHint();
+      const content=h('div.hint-content',{id,role:'note'},text);
+      let current;
+      const popup=popover(el,content,{cls:'hint-pop',safe:true,onclose:()=>{
+        current?.cleanup();
+        if(activeHint===current){activeHint=null;el.setAttribute('aria-expanded','false');el.removeAttribute('aria-controls');}
+      }});
+      const observer=new MutationObserver(()=>{if(!el.isConnected&&activeHint===current)closeHint();});
+      const scrolled=e=>{if(e.target!==popup.el&&!popup.el.contains(e.target)&&activeHint===current)closeHint();};
+      const resized=()=>{if(activeHint===current)closeHint();};
+      const cleanup=()=>{observer.disconnect();document.removeEventListener('scroll',scrolled,true);window.removeEventListener('resize',resized);};
+      current={button:el,popup,cleanup};activeHint=current;
+      observer.observe(document.body,{childList:true,subtree:true});
+      document.addEventListener('scroll',scrolled,true);window.addEventListener('resize',resized);
+      el.setAttribute('aria-expanded','true');el.setAttribute('aria-controls',id);
+    },
+    onkeydown:e=>{if(e.key==='Enter'||e.key===' ')e.stopPropagation();if(e.key==='Escape'&&activeHint?.button===el){e.preventDefault();e.stopPropagation();closeHint();}}},h('span',{'aria-hidden':'true'},'?'));
+  return el;
+}
 // a line of settings: a dot marks what differs from the standard, and puts it back
 export function row(label, control, { hint, changed, reset, wide } = {}) {
   return h('div', { class: wide ? 'row wide' : 'row' },
     h('div.row-label', h('span', { title: hint || '' }, label),
-      hint && h('span.hint', { title: hint, tabIndex: 0, 'aria-label': hint }, '?'),
+      hint && hintButton(hint),
       changed && (() => (changed() ? h('button.dot', { type: 'button', title: t('標準に戻す'), 'aria-label': t('標準に戻す'), onclick: reset }) : null))),
     control);
 }
 
 // a panel beside the thing that opens it; the browser closes it on Esc and on clicks elsewhere
-export function popover(anchor, content, { side = 'below', align = 'start', cls = '', onclose } = {}) {
+export function popover(anchor, content, { side = 'below', align = 'start', cls = '', onclose, safe = false } = {}) {
   const el = h('div', { class: `pop ${cls}`, popover: 'auto' }, content);
   const end = onClose();
-  document.body.append(el);
-  el.addEventListener('toggle', (e) => { if (e.newState === 'closed') { el.remove(); end(); onclose?.(); } });
+  // A modal makes body siblings inert even when their popovers are visible on top.
+  // Keep a popup invoked from a modal within that dialog's interactive subtree.
+  const host = anchor.closest?.('dialog[open]') || document.body;
+  let ended = false;
+  const finish = () => {
+    if (ended) return;
+    ended = true;
+    host.removeEventListener('close', finish);
+    el.remove(); end(); onclose?.();
+  };
+  host.append(el);
+  if (host !== document.body) host.addEventListener('close', finish, { once: true });
+  el.addEventListener('toggle', (e) => { if (e.newState === 'closed') finish(); });
   el.showPopover();
   const place = () => {
     const a = anchor.getBoundingClientRect();
@@ -70,9 +121,12 @@ export function popover(anchor, content, { side = 'below', align = 'start', cls 
     const tall = el.offsetHeight;
     let x = side === 'right' ? a.right + 10 : align === 'end' ? a.right - w : a.left;
     let y = side === 'right' ? a.top + 14 : side === 'above' ? a.top - tall - 8 : a.bottom + 8;
-    if (side === 'below' && y + tall > innerHeight - 8 && a.top - tall - 8 > 8) y = a.top - tall - 8;
-    x = clamp(x, 8, Math.max(8, innerWidth - w - 8));
-    y = clamp(y, 8, Math.max(8, innerHeight - tall - 8));
+    const css=safe?getComputedStyle(document.documentElement):null;
+    const inset=side=>8+(parseFloat(css?.getPropertyValue('--safe-'+side))||0);
+    const left=inset('left'),right=innerWidth-inset('right'),top=inset('top'),bottom=innerHeight-inset('bottom');
+    if (side === 'below' && y + tall > bottom && a.top - tall - 8 > top) y = a.top - tall - 8;
+    x = clamp(x, left, Math.max(left, right - w));
+    y = clamp(y, top, Math.max(top, bottom - tall));
     el.style.left = `${x}px`;
     el.style.top = `${y}px`;
   };

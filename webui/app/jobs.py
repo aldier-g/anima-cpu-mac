@@ -177,6 +177,25 @@ def expand(text: str, rng: random.Random, folder: Path) -> str:
     return text
 
 
+# sd-cli's upscale tile progress is emitted as a console line, unlike model loading (#, MB/s).
+_ESRGAN_TILE = re.compile(rb"\|[=> ]+\|\s*(\d+)/([1-9]\d*)\s*-\s*\d+(?:\.\d+)?(?:s/it|it/s)")
+
+def esrgan_tile_progress(path: Path, prior: tuple[int, int] = (0, 0)) -> tuple[int, int]:
+    """Read only the latest 16 KiB, and accept monotonic, consistent tile counts."""
+    try:
+        with path.open("rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - 16384))
+            tail = f.read(16384)
+    except OSError:
+        return prior
+    step, total = prior
+    for match in _ESRGAN_TILE.finditer(tail):
+        done, count = map(int, match.groups())
+        if 0 < count <= 4096 and 0 <= done <= count and (not total or count == total) and done >= step:
+            step, total = done, count
+    return step, total
+
+
 class Job:
     ids = itertools.count(1)
 
@@ -188,6 +207,9 @@ class Job:
         self.clock: Clock | None = None  # while it is being drawn
         self.at = {"stage": "wait", "pass": 0, "passes": 1, "step": 0, "total": 0, "preview": 0}
         self.preview = b""
+        self.origin = None
+        self.edit_source = None
+        self.source_root = None
 
     def progress(self) -> dict:
         now = time.monotonic()
@@ -198,7 +220,7 @@ class Job:
     def public(self) -> dict:
         p = self.params
         return {"id": self.id, "batch": self.batch, "prompt": p["prompt"][:240], "w": p["width"], "h": p["height"],
-                "seed": p["seed"], "repeat": self.repeat}
+                "seed": p["seed"], "repeat": self.repeat, "origin": self.origin, "canceling": self.cancel.is_set()}
 
 
 class Queue:
@@ -212,12 +234,24 @@ class Queue:
         self.wake: asyncio.Event | None = None  # made by run(), in the event loop
         self.failures = 0
         self.saving: set[asyncio.Task] = set()
+        self.saving_jobs: dict[int, Job] = {}
+        self.results: dict[str, dict] = {}
+        self.epoch = secrets.token_hex(8)
         self.last_ref, self.last_loras = None, []
 
     # --- asking for pictures ---
-    def submit(self, raw: dict, count: int = 1, repeat: bool = False, variants: list | None = None, front=False) -> list[int]:
+    def submit(self, raw: dict, count: int = 1, repeat: bool = False, variants: list | None = None, front=False, origin=None, edit_source=None) -> list[int]:
         if not isinstance(count, int) or not 1 <= count <= 100:
             raise ValueError("枚数は 1〜100 です")
+        if edit_source is not None and (origin is not None or not isinstance(edit_source, str) or not re.fullmatch(r"[0-9a-f]{12}", edit_source)):
+            raise ValueError("edit_source")
+        origin = self.origin_key(origin, count)
+        if origin and (repeat or variants):
+            raise ValueError("origin")
+        if origin:
+            existing = self.in_operation(origin)
+            if existing:
+                return existing
         variants = variants or [{}]
         if len(variants) * count + len(self.waiting) > 500:
             raise ValueError("待ち列は 500 枚までです")
@@ -251,6 +285,13 @@ class Queue:
                 template = p["prompt"]
                 p["prompt"] = expand(template, random.Random(p["seed"]), self.config.wildcards)
                 jobs.append(Job(p, batch, template if template != p["prompt"] else "", repeat and i == count - 1))
+        for job in jobs:
+            job.origin = origin
+            if origin:
+                job.source_root = self.library.lineage_root(origin.split(":")[0])
+            if edit_source and job.params["init"] and job.params["mask"] and job.params["init"] == raw.get("init"):
+                job.edit_source = edit_source
+                job.source_root = self.library.lineage_root(edit_source)
         if front:
             self.waiting.extendleft(reversed(jobs))
         else:
@@ -269,11 +310,41 @@ class Queue:
             raise ValueError("元の画像はゴミ箱にあります")
         return path
 
+    @staticmethod
+    def origin_key(origin, count):
+        if origin is None:
+            return None
+        if (not isinstance(origin, str) or
+                not re.fullmatch(r"[0-9a-f]{12}:(again|vary|upscale|esrgan):[1-9][0-9]{0,2}", origin)
+                or int(origin.rsplit(":", 1)[1]) != count):
+            raise ValueError("origin")
+        return origin
+
+    def operations(self):
+        active = {}
+        for job in (*self.waiting, self.current, *self.saving_jobs.values()):
+            if job and job.origin and job.id not in active.setdefault(job.origin, []):
+                active[job.origin].append(job.id)
+        return active
+
+    def in_operation(self, origin):
+        return self.operations().get(origin, [])
+
+    def result(self, job, uid):
+        if job.origin:
+            self.results.pop(job.origin, None)
+            self.results[job.origin] = {"id": job.id, "uid": uid, "rev": self.library.rev}
+            while len(self.results) > 64:
+                self.results.pop(next(iter(self.results)))
+
     def submit_upscale(self, uid: str) -> list[int]:
         if not esrgan_available(self.config):
             raise ValueError("RealESRGANモデルがありません")
         if not isinstance(uid, str) or not re.fullmatch(r"[0-9a-f]{12}", uid):
             raise ValueError("uid")
+        origin = self.origin_key(f"{uid}:esrgan:1", 1)
+        if existing := self.in_operation(origin):
+            return existing
         if len(self.waiting) >= 500:
             raise ValueError("待ち列は 500 枚までです")
         w, h = esrgan_size(self.upscale_source(uid))
@@ -281,6 +352,8 @@ class Queue:
         p.update(prompt="RealESRGAN 4×", width=w * 4, height=h * 4,
                  upscale_uid=uid, seed=-1)
         job = Job(p, secrets.token_hex(4))
+        job.origin = origin
+        job.source_root = self.library.lineage_root(uid)
         self.waiting.append(job)
         self.failures = 0
         self._wake()
@@ -305,6 +378,12 @@ class Queue:
                     j.cancel.set()
                 else:
                     self.waiting.remove(j)
+        elif action == "cancel_waiting":
+            # The waiting-list X must never stop a job that started after the browser rendered the row.
+            if job is not None:
+                for j in mine:
+                    if j is not self.current and j in self.waiting:
+                        self.waiting.remove(j)
         elif action == "clear":
             self.waiting.clear()
             if self.current:
@@ -332,7 +411,8 @@ class Queue:
         left = self.estimate(j.params for j in self.waiting)
         return {"paused": self.paused, "current": self.current and {**self.current.public(), "progress": self.current.progress()},
                 "waiting": [j.public() for j in itertools.islice(self.waiting, 60)], "count": len(self.waiting),
-                "left": None if None in left else round(sum(left), 1)}
+                "left": None if None in left else round(sum(left), 1),
+                "operations": self.operations(), "results": self.results.copy(), "epoch": self.epoch}
 
     def changed(self) -> None:
         self.publish("queue", self.status())
@@ -407,7 +487,10 @@ class Queue:
                 if job.repeat:
                     again = {**job.params, "seed": random.randint(0, SEED_MAX), "prompt": job.template or job.params["prompt"]}
                     again["prompt"] = expand(again["prompt"], random.Random(again["seed"]), self.config.wildcards)
-                    self.waiting.append(Job(again, job.batch, job.template, True))
+                    repeated = Job(again, job.batch, job.template, True)
+                    repeated.edit_source = job.edit_source
+                    repeated.source_root = job.source_root
+                    self.waiting.append(repeated)
             except Cancelled:
                 self.publish("cancelled", {"id": job.id})
             except (EngineError, OSError, ValueError) as e:
@@ -595,11 +678,22 @@ fn main() {{
                 wait = asyncio.create_task(proc.wait())
                 cancel = asyncio.create_task(job.cancel.wait())
                 try:
-                    done, _ = await asyncio.wait((wait, cancel), timeout=900, return_when=asyncio.FIRST_COMPLETED)
-                    if job.cancel.is_set():
-                        raise Cancelled
-                    if wait not in done:
-                        raise EngineError("アップスケールが時間内に終わりませんでした")
+                    deadline = time.monotonic() + 900
+                    tiles = (0, 0)
+                    while True:
+                        done, _ = await asyncio.wait((wait, cancel), timeout=max(0, min(0.25, deadline - time.monotonic())),
+                                                     return_when=asyncio.FIRST_COMPLETED)
+                        if job.cancel.is_set():
+                            raise Cancelled
+                        seen = await _finish_io(lambda: esrgan_tile_progress(Path(tmp) / "cli.log", tiles))
+                        if seen != tiles:
+                            tiles = seen
+                            job.at.update(step=tiles[0], total=tiles[1])
+                            self.publish("progress", job.progress())
+                        if wait in done:
+                            break
+                        if time.monotonic() >= deadline:
+                            raise EngineError("アップスケールが時間内に終わりませんでした")
                     if wait.result():
                         def tail():
                             with (Path(tmp) / "cli.log").open("rb") as f:
@@ -613,9 +707,11 @@ fn main() {{
                     await asyncio.gather(wait, cancel, return_exceptions=True)
             if job.cancel.is_set():
                 raise Cancelled
+            job.at["stage"] = "upscale_save"
+            self.publish("progress", job.progress())
             seconds = round(time.monotonic() - job.begun, 2)
             kept = {"kind": "upscale", "model": ESRGAN_MODEL, "scale": 4,
-                    "source_uid": p["upscale_uid"], "seconds": seconds}
+                    "source_uid": p["upscale_uid"], "source_operation": "esrgan", "source_root": job.source_root, "seconds": seconds}
             uid = secrets.token_hex(6)
             folder = c.outputs / datetime.now().strftime("%Y-%m-%d")
             target = folder / f"upscale-{uid}.png"
@@ -632,8 +728,12 @@ fn main() {{
                 finally:
                     part.unlink(missing_ok=True)
             await _finish_io(store)
-        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds})
+        job.at.update(stage="upscale_done", step=job.at["total"])
+        self.publish("progress", job.progress())
+        self.result(job, uid)
+        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds, "origin": job.origin})
         self.publish("library", {"rev": self.library.rev})
+        self.changed()
         # On small RAM devices finish this larger thumbnail before starting
         # another Metal job. A thumbnail failure does not undo a saved image.
         try:
@@ -690,12 +790,24 @@ fn main() {{
         end = time.monotonic()
         task = asyncio.ensure_future(self._save(job, data, round(seconds, 2)))  # the next picture need not wait for this
         self.saving.add(task)
-        task.add_done_callback(self.saving.discard)
+        self.saving_jobs[job.id] = job
+        def saved(t):
+            self.saving.discard(t)
+            self.saving_jobs.pop(job.id, None)
+            self.changed()
+        task.add_done_callback(saved)
         clock.learn(end)
 
     async def _save(self, job: Job, data: bytes, seconds: float) -> None:
         c, p = self.config, job.params
         kept = {k: v for k, v in p.items() if v != FIELDS.get(k, (0, None))[1] or k in ("prompt", "width", "height", "steps", "cfg", "seed", "sampler", "scheduler")}
+        if job.edit_source:
+            kept.update(source_uid=job.edit_source, source_operation="edit")
+        elif job.origin:
+            source_uid, operation, _ = job.origin.split(":")
+            kept.update(source_uid=source_uid, source_operation=operation)
+        if job.source_root:
+            kept["source_root"] = job.source_root
         kept.update(model=re.sub(r"\.(gguf|safetensors)$", "", c["model"]), batch=job.batch, seconds=seconds)
         if c["decoder"] != "tae":
             kept["decoder"] = c["decoder"]
@@ -731,7 +843,8 @@ fn main() {{
         except OSError as e:
             self.publish("failed", {"id": job.id, "message": f"画像を保存できませんでした: {e.strerror}", "paused": False, "log": []})
             return
-        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds})
+        self.result(job, uid)
+        self.publish("done", {"id": job.id, "uid": uid, "seconds": seconds, "origin": job.origin})
         self.publish("library", {"rev": self.library.rev})
         asyncio.ensure_future(self.thumbs.get(uid, path))
 

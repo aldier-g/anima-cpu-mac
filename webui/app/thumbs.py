@@ -46,6 +46,7 @@ class Thumbs:
         self.running: dict[str, asyncio.Future] = {}
         self.workers = 0
         self.most = max(1, min(4, (os.cpu_count() or 2) // 4))
+        self.exists = lambda uid: True  # set by the application to prevent deleted thumbnails reappearing
         self.busy = lambda: False  # set by the application: drawing now
 
     def path(self, uid: str) -> Path:
@@ -53,7 +54,7 @@ class Thumbs:
 
     async def get(self, uid: str, source: Path) -> Path:
         path = self.path(uid)
-        if path.exists():
+        if path.exists() or not self.exists(uid):
             return path
         future = self.running.get(uid)
         if not future:
@@ -65,6 +66,14 @@ class Thumbs:
                 asyncio.ensure_future(self._work())
         await asyncio.shield(future)
         return path
+
+    async def remove(self, uid: str) -> None:
+        # Drop pending work. Running workers check exists(uid) immediately before writing,
+        # with no await between that check and the write. Do not delay a deletion on a worker.
+        entry = self.waiting.pop(uid, None)
+        if entry and not entry[1].done():
+            entry[1].set_result(None)
+        self.path(uid).unlink(missing_ok=True)
 
     async def _work(self) -> None:
         try:
@@ -102,7 +111,7 @@ class Thumbs:
             colors = {}
             for uid, _ in items:
                 small, color = Path(tmp, f"{uid}.webp"), Path(tmp, f"{uid}.png")
-                if small.exists():
+                if small.exists() and self.exists(uid):
                     target = self.path(uid)
                     target.parent.mkdir(exist_ok=True)
                     part = target.with_suffix(".part")

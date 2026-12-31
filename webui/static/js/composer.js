@@ -2,7 +2,7 @@
 import { h, effect, computed, signal, icon, t, duration, stored, key, untracked, panel, lang } from './core.js';
 import { server, queue, form, count, endless, formTime, effortTimes, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
   loras, presets, pictures, changedAt, api, failed, toast, dismiss, values, fill, live, replaced, view } from './store.js';
-import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
+import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask, hintButton } from './controls.js';
 import { promptBox, words, hasTag, toggleTag, without, written, putBack } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
 import { pickLora, pickReference, pickInit, paintMask, loraCover } from './pickers.js';
@@ -126,7 +126,7 @@ function effort() {
       h('span', t(e.name)), h('small', () => { const s = effortTimes.v[i]; return s ? duration(s) : t('{n}ステップ', { n: e.steps }); })))),
     h('div.pair',
       h('div', h('div.sec', h('h3', t('枚数'))), segmented(amount, [[1, '1'], [2, '2'], [4, '4'], [8, '8'], ['loop', icon('loop', 17), t('止めるまで描き続ける')]], { label: t('枚数') })),
-      h('div', h('div.sec', h('h3', t('シード'), h('span.hint', { title: t('絵の種になる番号。同じ番号と設定なら同じ絵になります'), tabIndex: 0 }, '?'))), seedField())));
+      h('div', h('div.sec', h('h3', t('シード'), hintButton(t('絵の種になる番号。同じ番号と設定なら同じ絵になります')))), seedField())));
 }
 
 function seedField() {

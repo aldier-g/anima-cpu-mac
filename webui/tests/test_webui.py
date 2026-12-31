@@ -255,6 +255,36 @@ class Library(Folder):
         data = self.lib.rows()
         return {data["shared"]["prompt"] and list(data["shared"]["prompt"])[r[5]]: dict(zip(data["columns"], r)) for r in data["rows"]}
 
+    def test_lineage_columns_are_explicit_without_schema_change(self):
+        parent = "abc123abc123"
+        for i, made in enumerate([
+            {"source_uid": parent, "source_operation": "again"},
+            {"source_uid": parent, "kind": "upscale", "scale": 4},
+            {"source_uid": parent, "source_operation": "edit"},
+            {"source_uid": parent, "kind": "ref"},
+            {"source_uid": "not-uid", "source_operation": "again"},
+        ]):
+            uid = f"{i + 1:012x}"
+            path = self.put(f"lineage-{i}.png")
+            self.lib.add(uid, path, 32, 48, made, 1)
+        data = self.lib.rows()
+        rows = {r[0]: dict(zip(data["columns"], r)) for r in data["rows"]}
+        self.assertEqual([(rows[f"{i+1:012x}"]["source_uid"], rows[f"{i+1:012x}"]["source_operation"]) for i in range(5)],
+                         [(parent,"again"),(parent,"esrgan"),(parent,"edit"),(None,None),(None,None)])
+        self.assertEqual(len({r["created"] for r in rows.values()}), 5)
+
+    def test_lineage_root_survives_removed_intermediate(self):
+        a,b,c = "abc111abc111","abc222abc222","abc333abc333"
+        self.lib.add(a,self.put("root.png"),32,48,{},1)
+        self.lib.add(b,self.put("child.png"),32,48,{"source_uid":a,"source_operation":"again","source_root":a},1)
+        self.assertEqual(self.lib.lineage_root(b),a)
+        self.lib.add(c,self.put("grandchild.png"),32,48,{"source_uid":b,"source_operation":"edit","source_root":self.lib.lineage_root(b)},1)
+        self.lib._forget([b])
+        self.assertEqual(self.lib.lineage_root(c),a)
+        data=self.lib.rows()
+        row=next(dict(zip(data["columns"],r)) for r in data["rows"] if r[0]==c)
+        self.assertEqual(row["source_root"],a)
+
     def test_scan_move_and_forget(self):
         a, _ = self.put("a.png"), self.put("sub/b.png")
         (self.dir / "outputs" / "broken.png").write_bytes(b"no")
@@ -332,6 +362,56 @@ class Library(Folder):
         self.assertEqual(self.lib.purge([uid]), 1)
         self.assertEqual(list((self.dir / "webui" / "trash").iterdir()), [])
         self.assertTrue(path.exists())
+
+    def test_purge_refuses_replacement_in_trash(self):
+        path = self.put("trash.png")
+        self.lib.scan()
+        uid = self.rows()["trash.png"]["uid"]
+        self.lib.trash([uid])
+        trashed = self.lib.path(uid)
+        trashed.write_bytes(png(128, 128))
+        self.assertEqual(self.lib.purge([uid]), 0)
+        self.assertTrue(trashed.exists())
+        self.assertFalse(path.exists())
+
+    def test_direct_purge_preserves_unselected_files_and_cleans_index(self):
+        first, other = self.put("first.png"), self.put("other.png")
+        self.lib.scan()
+        uid = self.rows()["first.png"]["uid"]
+        self.lib.album("create", [uid], name="sample")
+        thumb = self.app.thumbs.path(uid)
+        thumb.parent.mkdir(exist_ok=True)
+        thumb.write_bytes(b"thumbnail")
+        rev = self.lib.rev
+        self.assertEqual(self.lib.purge([uid, uid], True), 1)
+        self.assertFalse(first.exists())
+        self.assertFalse(thumb.exists())
+        self.assertTrue(other.exists())
+        self.assertIsNone(self.lib.path(uid))
+        self.assertEqual(self.lib.rows(rev)["gone"], [uid])
+        self.assertEqual(self.lib.db.execute("SELECT count(*) FROM album_images").fetchone()[0], 0)
+        self.assertEqual(self.lib.restore([uid]), [])
+        self.assertEqual(self.lib.scan(), 0)
+
+    def test_direct_purge_refuses_stale_and_escaping_paths(self):
+        path = self.put("a.png")
+        self.lib.scan()
+        uid = self.rows()["a.png"]["uid"]
+        path.write_bytes(png(128, 128))
+        self.assertEqual(self.lib.purge([uid], True), 0)
+        self.assertTrue(path.exists())
+        outside = self.dir / "outside.png"
+        outside.write_bytes(png())
+        path.unlink()
+        path.symlink_to(outside)
+        self.assertEqual(self.lib.purge([uid], True), 0)
+        self.assertTrue(outside.exists())
+        with self.lib.db:
+            self.lib.db.execute("UPDATE images SET path=? WHERE uid=?", (str(outside), uid))
+        self.assertEqual(self.lib.purge([uid], True), 0)
+        self.assertEqual(self.lib.purge(["../outside"], True), 0)
+        self.assertTrue(outside.exists())
+        self.assertIsNotNone(self.lib.path(uid))
 
     def test_albums(self):
         self.put("a.png")
@@ -452,6 +532,30 @@ class Http(Folder):
         self.assertLess(seconds[0], seconds[1])
         self.assertEqual((seconds[2:], bad[0]), ([None, None], 400))
 
+    def test_direct_purge_http_and_thumbnail(self):
+        (self.dir / "outputs").mkdir()
+        path = self.dir / "outputs" / "a.png"
+        path.write_bytes(png())
+        app = server.App(self.dir)
+        app.library.scan()
+        uid = app.library.rows()["rows"][0][0]
+        thumb = app.thumbs.path(uid)
+        thumb.parent.mkdir(exist_ok=True)
+        thumb.write_bytes(b"thumbnail")
+        app.library.close()
+        def purge(direct=None, headers=None):
+            body = {"uids": [uid]}
+            if direct is not None:
+                body["direct"] = direct
+            return ("POST", "/api/images/purge", {"X-Anima": "1"} if headers is None else headers, json.dumps(body).encode())
+        legacy, truthy, unauthorized, good, after, cached = self.talk(
+            purge(), purge("true"), purge(True, {}), purge(True),
+            ("GET", f"/img/{uid}", {}, None), ("GET", f"/thumb/{uid}", {}, None))
+        self.assertEqual((json.loads(legacy[2])["done"], json.loads(truthy[2])["done"], unauthorized[0]), (0, 0, 403))
+        self.assertEqual((good[0], json.loads(good[2])["done"], after[0], cached[0]), (200, 1, 404, 404))
+        self.assertFalse(path.exists())
+        self.assertFalse(thumb.exists())
+
     def test_upscale_route(self):
         from app import jobs
         app = server.App(self.dir)
@@ -533,6 +637,62 @@ class Http(Folder):
         self.assertEqual((self.dir / "refs" / name).read_bytes(), png())
 
 
+class WaitingCancel(Folder):
+    def test_waiting_cancel_never_stops_active(self):
+        async def run():
+            app = server.App(self.dir)
+            try:
+                app.queue.submit({"prompt": "fixture"}, 3)
+                active = app.queue.current = app.queue.waiting.popleft()
+                pending = app.queue.waiting[0]
+                app.queue.act("cancel_waiting", active.id)
+                self.assertIs(app.queue.current, active)
+                self.assertFalse(active.cancel.is_set())
+                self.assertEqual(len(app.queue.waiting), 2)
+                app.queue.act("cancel_waiting", pending.id)
+                self.assertEqual(len(app.queue.waiting), 1)
+                self.assertFalse(active.cancel.is_set())
+                app.queue.act("cancel_waiting", None)
+                self.assertEqual(len(app.queue.waiting), 1)
+                app.queue.act("cancel", active.id)
+                self.assertTrue(active.cancel.is_set())
+            finally:
+                app.library.close()
+        asyncio.run(run())
+
+    def test_origin_dedup_until_waiting_drawing_and_saving_end(self):
+        async def run():
+            app = server.App(self.dir)
+            q = app.queue
+            key = "abc123abc123:again:1"
+            try:
+                first = q.submit({"prompt": "fixture"}, origin=key)
+                self.assertEqual(q.submit({"prompt": "fixture"}, origin=key), first)
+                self.assertEqual(q.status()["operations"][key], first)
+                self.assertEqual(len(q.waiting), 1)
+                other = q.submit({"prompt": "fixture"}, origin="abc123abc123:vary:1")
+                self.assertNotEqual(other, first)
+                q.current = q.waiting.popleft()
+                self.assertEqual(q.submit({"prompt": "fixture"}, origin=key), first)
+                q.saving_jobs[q.current.id] = q.current
+                q.current = None
+                self.assertEqual(q.submit({"prompt": "fixture"}, origin=key), first)
+                saved = q.saving_jobs.pop(first[0])
+                q.result(saved, "abc123abc124")
+                self.assertEqual(q.status()["results"][key]["uid"], "abc123abc124")
+                next_ids = q.submit({"prompt": "fixture"}, origin=key)
+                self.assertNotEqual(next_ids, first)
+                q.act("cancel_waiting", next_ids[0])
+                self.assertNotIn(key, q.status()["operations"])
+                with self.assertRaises(ValueError):
+                    q.submit({"prompt": "fixture"}, origin="invalid")
+                with self.assertRaises(ValueError):
+                    q.submit({"prompt": "fixture"}, origin=key, repeat=True)
+            finally:
+                app.library.close()
+        asyncio.run(run())
+
+
 class Upscale(Folder):
     def prepare(self):
         from app import jobs
@@ -576,6 +736,57 @@ class Upscale(Folder):
                 app.library.close()
         with patch.object(jobs, "APPLE_SILICON", True):
             asyncio.run(run())
+
+    def test_real_tile_progress_parser(self):
+        from app.jobs import esrgan_tile_progress
+        log = self.dir / "progress.log"
+        log.write_bytes(b"  |########| 1/100 - 100MB/s\rnoise 90/100 - 1s/it\n")
+        self.assertEqual(esrgan_tile_progress(log), (0, 0))
+        log.write_bytes(b"x"*17000 + b"\r  |=====>  | 1/9 -   1.26s/it\x1b[K\r  |>  |  2/9 -   1.67it/s - ETA 00:56\x1b[K")
+        self.assertEqual(esrgan_tile_progress(log), (2, 9))
+        log.write_bytes(b"  |==> | 1/9 - 1.00s/it\r  |==> | 7/8 - 1.00s/it\r  |===| 10/9 - 1.00s/it")
+        self.assertEqual(esrgan_tile_progress(log, (2, 9)), (2, 9))
+
+    def test_upscale_progress_success_and_failure(self):
+        from app import jobs
+        async def run(fail):
+            app, source, uid, cli = self.prepare()
+            payload = base64.b64encode(png(128,192)).decode()
+            cli.write_text(f"#!{sys.executable}\nimport sys, pathlib, base64, time\n"
+                           "print('  |====> | 1/2 - 0.50s/it', end='\\r', flush=True)\ntime.sleep(.5)\n"
+                           "print('  |=====| 2/2 - 0.50s/it', flush=True)\ntime.sleep(.3)\n"
+                           + ("sys.exit(1)\n" if fail else f"pathlib.Path(sys.argv[sys.argv.index('-o')+1]).write_bytes(base64.b64decode({payload!r}))\n"))
+            cli.chmod(0o700)
+            events = []
+            app.queue.publish = lambda name, value: events.append((name, dict(value)))
+            async def thumb(*_): pass
+            app.thumbs.get = thumb
+            app.config.values["nice"] = 0
+            try:
+                app.queue.submit_upscale(uid)
+                job = app.queue.waiting.pop()
+                if fail:
+                    with self.assertRaises(engine.EngineError):
+                        await app.queue._upscale(job)
+                else:
+                    await app.queue._upscale(job)
+                p = [value for name, value in events if name == "progress"]
+                self.assertEqual(p[0]["total"], 0)
+                self.assertIn((1,2), [(v["step"],v["total"]) for v in p])
+                self.assertIn((2,2), [(v["step"],v["total"]) for v in p])
+                self.assertEqual(any(v["stage"] == "upscale_done" for v in p), not fail)
+                self.assertEqual(any(name == "done" for name, _ in events), not fail)
+                self.assertEqual(len(list(app.config.outputs.rglob("upscale-*.png"))), int(not fail))
+            finally:
+                await app.engine.close()
+                app.library.close()
+        with patch.object(jobs, "APPLE_SILICON", True):
+            asyncio.run(run(False))
+            shutil.rmtree(self.dir / "webui")
+            shutil.rmtree(self.dir / "outputs")
+            shutil.rmtree(self.dir / "upscalers")
+            shutil.rmtree(self.dir / "bin-lowmem")
+            asyncio.run(run(True))
 
     def test_streamed_output_strips_metadata_and_rejects_invalid_png(self):
         source = self.dir / "source.png"

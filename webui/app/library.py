@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 # what the browser gets of every picture, in this order (texts that repeat are sent once, as a number)
 COLUMNS = ("uid", "created", "w", "h", "bytes", "prompt", "seed", "steps", "cfg", "sampler", "scheduler", "model",
-           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "png", "albums")
+           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "source_uid", "source_operation", "source_root", "png", "albums")
 _SHARED = {"prompt", "sampler", "scheduler", "model", "batch", "loras"}
 
 
@@ -78,6 +79,32 @@ class Library:
         with self.lock:
             row = self.db.execute("SELECT path FROM images WHERE uid=?", (uid,)).fetchone()
         return self._abs(row[0]) if row else None
+
+    def lineage_root(self, uid: str) -> str:
+        """Resolve exact stored ancestry, preserving known roots if an intermediate is deleted."""
+        with self.lock:
+            seen = set()
+            current = uid
+            while current not in seen and len(seen) < 128:
+                seen.add(current)
+                r = self.db.execute("SELECT params,kind FROM images WHERE uid=?", (current,)).fetchone()
+                if not r:
+                    return current
+                try:
+                    info = json.loads(r["params"] or "{}")
+                except (TypeError, ValueError):
+                    return current
+                if not isinstance(info, dict):
+                    return current
+                parent, operation, root = info.get("source_uid"), info.get("source_operation"), info.get("source_root")
+                if operation is None and r["kind"] == "upscale" and info.get("scale") == 4:
+                    operation = "esrgan"
+                if not isinstance(parent,str) or not re.fullmatch(r"[0-9a-f]{12}",parent) or parent == current or operation not in ("again","vary","upscale","esrgan","edit"):
+                    return current
+                if isinstance(root,str) and re.fullmatch(r"[0-9a-f]{12}",root) and root != current:
+                    return root
+                current = parent
+            return uid
 
     # --- adding ---
     def _insert(self, uid, path, st, w, h, made: dict, **more) -> None:
@@ -193,6 +220,12 @@ class Library:
                     continue
             with self.lock, self.db:
                 for path, st, w, h, made in rows:
+                    try:
+                        current = os.stat(path)
+                    except OSError:
+                        continue
+                    if (current.st_mtime_ns, current.st_size) != (st.st_mtime_ns, st.st_size):
+                        continue
                     old = moved.pop((st.st_mtime_ns, st.st_size), None)
                     if old:  # the same file under another name: it keeps its favourites and albums
                         lost.discard(old)
@@ -234,14 +267,28 @@ class Library:
                 albums.setdefault(i, []).append(a)
             shared: dict[str, dict] = {k: {} for k in _SHARED}
             out = []
-            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-2])},lower(substr(path,-4))='.png' AS png FROM images WHERE rev>? ORDER BY created DESC, id DESC",
+            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-5])},params,lower(substr(path,-4))='.png' AS png FROM images WHERE rev>? ORDER BY created DESC, id DESC",
                                      (since,)):
                 row = []
+                try:
+                    obj = json.loads(r["params"] or "{}")
+                except (ValueError, TypeError):
+                    obj = {}
+                parent = obj.get("source_uid") if isinstance(obj, dict) else None
+                parent = parent if isinstance(parent, str) and re.fullmatch(r"[0-9a-f]{12}", parent) and parent != r["uid"] else None
+                operation = obj.get("source_operation") if isinstance(obj, dict) else None
+                if parent and not operation and r["kind"] == "upscale" and obj.get("scale") == 4:
+                    operation = "esrgan"
+                if operation not in ("again", "vary", "upscale", "esrgan", "edit"):
+                    parent = operation = None
+                root = obj.get("source_root") if isinstance(obj, dict) else None
+                root = root if parent and isinstance(root, str) and re.fullmatch(r"[0-9a-f]{12}", root) and root != r["uid"] else None
+                relation = {"source_uid":parent, "source_operation":operation if parent else None, "source_root":root}
                 for name in COLUMNS[:-1]:
-                    v = r[name]
+                    v = relation[name] if name in relation else r[name]
                     if name in _SHARED and v is not None:
                         v = shared[name].setdefault(v, len(shared[name]))
-                    elif name in ("created", "trashed") and v is not None:
+                    elif name == "trashed" and v is not None:
                         v = round(v)
                     elif name == "seconds" and v is not None:
                         v = round(v, 1)
@@ -336,19 +383,42 @@ class Library:
                 done.append(uid)
         return done
 
-    def purge(self, uids: list[str]) -> int:
-        """Delete for good, and only what is in the trash."""
+    def purge(self, uids: list[str], direct=False) -> int:
+        """Permanently remove selected pictures. Live pictures require explicit direct intent."""
         n = 0
-        with self.lock, self.db:
-            for uid in uids:
-                r = self.db.execute("SELECT path FROM images WHERE uid=? AND trashed IS NOT NULL", (uid,)).fetchone()
-                if r:
-                    path = self._abs(r["path"])
-                    if path.parent == self.config.trash:
-                        path.unlink(missing_ok=True)
+        with self.lock:
+            for uid in dict.fromkeys(uids):
+                if not re.fullmatch(r"[0-9a-f]{12}", uid):
+                    continue
+                r = self.db.execute("SELECT path, trashed, mtime, bytes FROM images WHERE uid=?", (uid,)).fetchone()
+                if not r or (r["trashed"] is None and not direct):
+                    continue
+                path = self._abs(r["path"])
+                if path.suffix.lower() not in SUFFIXES or path.is_symlink():
+                    continue
+                resolved = path.resolve()
+                if r["trashed"] is not None:
+                    if resolved.parent != self.config.trash.resolve() or path.stem != uid:
+                        continue
+                else:
+                    # Do not unlink arbitrary/stale paths, or a file reached through an escaping symlink.
+                    if not any(resolved.is_relative_to(root.resolve()) for root in self.roots()):
+                        continue
+                    if not path.is_file():
+                        continue
+                # A trashed file may already be absent, but a replacement is not the original.
+                if path.exists():
+                    if not path.is_file():
+                        continue
+                    st = path.stat()
+                    if (st.st_mtime_ns, st.st_size) != (r["mtime"], r["bytes"]):
+                        continue
+                with self.db:
+                    path.unlink(missing_ok=True)
                     self.db.execute("DELETE FROM kv WHERE k=?", (f"trash:{uid}",))
                     self._forget([uid])
-                    n += 1
+                    self._dirs.pop(str(path.parent), None)
+                n += 1
         return n
 
     def close(self) -> None:
