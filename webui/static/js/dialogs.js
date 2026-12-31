@@ -1,7 +1,7 @@
 // Settings, the command palette, comparison tables, the list of keys.
 import { h, effect, signal, icon, t, key, stored, setLanguage, duration, panel, clamp, later } from './core.js';
 import { settings, change, server, api, failed, toast, form, values, estimate, loras, presets, fill, view, queue, queueAct } from './store.js';
-import { dialog, button, segmented, slider, toggle, select, row } from './controls.js';
+import { dialog, button, segmented, slider, toggle, select, row, closeHint } from './controls.js';
 import { start } from './composer.js';
 import { lookup, query, clearFilters, place } from './search.js';
 import { words, toggleTag, hasTag } from './editor.js';
@@ -24,11 +24,17 @@ export const openSettings = panel((which) => {
     if (!live[k]) {
       live[k] = signal(settings.peek()[k]);
       let timer = 0;
-      effect(() => { const v = live[k].v; if (JSON.stringify(v) !== JSON.stringify(settings.peek()[k])) { clearTimeout(timer); timer = setTimeout(() => change({ [k]: v }), 300); } });
-      effect(() => { const v = settings.v[k]; if (JSON.stringify(v) !== JSON.stringify(live[k].peek())) live[k].v = v; });
+      effect(() => { const v = live[k].v; clearTimeout(timer);timer=0;
+        if (JSON.stringify(v) !== JSON.stringify(settings.peek()[k])) timer = setTimeout(() => {timer=0;change({[k]:v});},300); });
+      effect(() => { const v = settings.v[k]; if (!timer&&JSON.stringify(v) !== JSON.stringify(live[k].peek())) live[k].v = v; });
     }
     return live[k];
   };
+  // These watchers belong to the dialog, not a tab's reactive children.
+  // Otherwise switching tabs (or changing CPU load) destroys the watchers
+  // while leaving their local signals behind, so subsequent edits never save.
+  for(const k of ['monitor','monitor_interval','threads','nice','keep_alive','model','decoder','tiling',
+    'lowmem','ram_mb','bf16','trim_text','preview','format','quality','embed','snapref_keep','library_dirs','lora_dirs'])s(k);
   const line = (k, label, control, hint, wide) => row(t(label), control, { hint: hint && t(hint), wide, changed: () => JSON.stringify(s(k).v) !== JSON.stringify(base[k]), reset: () => { s(k).v = base[k]; } });
   const language = signal(stored('lang') || 'auto');
   const cpu = server.v.computer;
@@ -82,15 +88,33 @@ export const openSettings = panel((which) => {
       cpu.platform === 'darwin' ? h('p.fine', t('Mac の Metal(GPU)で高速に描きます。')) : null,
       h('p.fine', t('モデルと LoRA は非商用のみ(CircleStone Labs Non-Commercial License)。生成した画像は商用にも使えるとされています。詳しくは公式のモデルカードを確認してください。')),
       h('p.fine', t('外部への通信はしません。画像も設定も、このパソコンの中だけにあります。'))]]];
-  dialog(t('設定'), h('div.settings', h('nav', pages.map(([name, text], i) => h('button', { type: 'button', 'aria-current': () => (at.v === i ? 'true' : 'false'), onclick: () => { at.v = i; } }, icon(name), text))), h('div.settings-in', () => pages[at.v][2]())), { cls: 'wide tall' });
+  const shortLabels=['表示','エンジン','保存','フォルダ','キー操作','概要'];
+  const body=h('div.settings-in',{tabIndex:0,'aria-label':()=>pages[at.v][1]},()=>pages[at.v][2]());
+  const nav=h('nav',{'aria-label':t('設定')},pages.map(([name,text],i)=>h('button',{
+    type:'button',title:text,'aria-label':text,'aria-current':()=>String(at.v===i),
+    onclick:()=>{closeHint();at.v=i;body.scrollTop=0;},
+  },icon(name),h('span.settings-tab-full',text),h('span.settings-tab-short',t(shortLabels[i])))));
+  const el=dialog(t('設定'),h('div.settings',nav,body),{cls:'wide settings-dlg',onclose:closeHint});
+  const reveal=()=>{const tab=nav.querySelector('[aria-current="true"]');if(!tab||!el.open)return;
+    const r=tab.getBoundingClientRect(),b=nav.getBoundingClientRect();
+    if(r.left<b.left)nav.scrollLeft+=r.left-b.left;
+    else if(r.right>b.right)nav.scrollLeft+=r.right-b.right;
+    if(r.top<b.top)nav.scrollTop+=r.top-b.top;
+    else if(r.bottom>b.bottom)nav.scrollTop+=r.bottom-b.bottom;
+  };
+  effect(()=>{at.v;requestAnimationFrame(reveal);});
+  const resize=new ResizeObserver(reveal);resize.observe(nav);
+  effect(()=>()=>resize.disconnect());
 });
 export const notify = signal(stored('notify') || 'off');
 effect(() => stored('notify', notify.v));
 
-const KEYS = [['描く', [['Ctrl+Enter', '描く / 待ち列に追加'], ['Ctrl+↑ ↓', 'カーソルの言葉を強める・弱める'], ['Esc', '入力欄から出る'], ['P', 'プロンプトに移る']]],
-  ['見る', [['/', '絵を探す'], ['← → ↑ ↓', '絵を移る'], ['Enter', '大きく見る'], ['スペース', '選ぶ(大きく見ているときはスライドショー)'], ['Shift+クリック', 'まとめて選ぶ'], ['Ctrl+A', 'すべて選ぶ']]],
-  ['絵に対して', [['F', 'お気に入り'], ['R', '設定を読み込む'], ['G', '同じ設定でもう1枚'], ['C', '比べる'], ['Z', '拡大'], ['I', '情報'], ['S', '保存'], ['Del', 'ゴミ箱へ'], ['Ctrl+Z', 'ゴミ箱から戻す']]],
-  ['どこでも', [['Ctrl+K', 'なんでも検索'], ['1 / 2', '描く / 見る'], ['?', 'この一覧']]]];
+const KEYS = [['描く', [['Ctrl+Enter', '描く / 待ち列に追加'], ['Ctrl+↑ ↓', 'カーソルの言葉を強める・弱める'], ['Esc', '入力欄から出る・派生一覧を閉じる'], ['P', 'プロンプトに移る'], ['← → ↑ ↓', '最近の絵を移る'], ['Enter', '大きく見る'], ['B', '派生一覧を閉じる']]],
+  ['見る', [['/', '絵を探す'], ['← → ↑ ↓', '絵を移る'], ['Enter', '大きく見る'], ['スペース', '選ぶ（派生の束は展開）'], ['Shift+クリック', '個別表示で範囲選択'], ['Ctrl+A', '全選択（派生まとめは先に展開）'], ['Esc', '選択をやめる']]],
+  ['絵に対して', [['F', 'お気に入り'], ['R', '設定を読み込む'], ['G', '同じ設定でもう1枚'], ['C', '2枚選択で比べる'], ['S', '保存'], ['Del', 'ゴミ箱へ']]],
+  ['プレビュー', [['← →', '絵を移る'], ['Home / End', '最初・最後の絵'], ['スペース', 'スライドショー'], ['C', '前の絵と比べる'], ['Z', '拡大・元に戻す'], ['I', '情報'], ['M', '個別・派生まとめを切り替える'], ['Enter', '現在の派生一覧を展開'], ['B', '派生一覧を閉じる'], ['Q', '待ち列を表示・閉じる'], ['Esc', '閉じる']]],
+  ['比較', [['+ / −', '拡大・縮小'], ['0', '倍率と位置を戻す'], ['← →', '重ねる表示の境界を動かす'], ['Esc', '閉じる']]],
+  ['描く・見る共通', [['Ctrl+K', 'なんでも検索'], ['M', '個別・派生まとめを切り替える'], ['Q', '待ち列を表示・閉じる'], ['Ctrl+Z', 'ゴミ箱から戻す・操作を取り消す'], ['1 / 2', '描く / 見る'], ['?', 'この一覧']]]];
 const keyList = () => h('div.keys', KEYS.map(([name, list]) => h('section', h('h4', t(name)), list.map(([k, text]) => h('div', h('kbd', key(t(k))), h('span', t(text)))))));
 
 // --- one place to find everything ---
@@ -129,7 +153,7 @@ export const openPalette = panel(() => {
     } });
   const el = dialog(t('なんでも検索'), h('div.palette', h('div.palette-top', icon('search', 20), input, h('kbd', 'Esc')),
     h('div.palette-list', { role: 'listbox' }, () => list.v.map((o, i) => h('button', { type: 'button', role: 'option', class: () => (at.v === i ? 'on' : ''), 'aria-selected': () => (at.v === i ? 'true' : 'false'), onclick: o.act, ref: (b) => effect(() => { if (at.v === i) b.scrollIntoView({ block: 'nearest' }); }) }, icon(o.icon), h('span', o.text), o.note && h('small', o.note), o.key && h('kbd', key(o.key))))),
-    () => (pictures.v.length ? h('div.palette-pics', pictures.v.slice(0, 14).map((p) => h('button', { type: 'button', title: p.prompt, onclick: go(() => openViewer(pictures.peek(), p.uid)) }, h('img', { src: `/thumb/${p.uid}`, alt: '' })))) : null)), { cls: 'palette-dlg' });
+    () => (pictures.v.length ? h('div.palette-pics', pictures.v.slice(0, 14).map((p) => h('button', { type: 'button', title: p.prompt, onclick: go(() => openViewer(pictures.peek(),p.uid,null,"custom")) }, h('img', { src: `/thumb/${p.uid}`, alt: '' })))) : null)), { cls: 'palette-dlg' });
   input.focus();
 });
 

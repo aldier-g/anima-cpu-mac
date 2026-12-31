@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import threading
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 """
 # what the browser gets of every picture, in this order (texts that repeat are sent once, as a number)
 COLUMNS = ("uid", "created", "w", "h", "bytes", "prompt", "seed", "steps", "cfg", "sampler", "scheduler", "model",
-           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "png", "albums")
+           "loras", "kind", "seconds", "color", "fav", "trashed", "batch", "source_uid", "source_operation", "source_root", "png", "albums")
 _SHARED = {"prompt", "sampler", "scheduler", "model", "batch", "loras"}
 
 
@@ -79,6 +80,32 @@ class Library:
             row = self.db.execute("SELECT path FROM images WHERE uid=?", (uid,)).fetchone()
         return self._abs(row[0]) if row else None
 
+    def lineage_root(self, uid: str) -> str:
+        """Resolve exact stored ancestry, preserving known roots if an intermediate is deleted."""
+        with self.lock:
+            seen = set()
+            current = uid
+            while current not in seen and len(seen) < 128:
+                seen.add(current)
+                r = self.db.execute("SELECT params,kind FROM images WHERE uid=?", (current,)).fetchone()
+                if not r:
+                    return current
+                try:
+                    info = json.loads(r["params"] or "{}")
+                except (TypeError, ValueError):
+                    return current
+                if not isinstance(info, dict):
+                    return current
+                parent, operation, root = info.get("source_uid"), info.get("source_operation"), info.get("source_root")
+                if operation is None and r["kind"] == "upscale" and info.get("scale") == 4:
+                    operation = "esrgan"
+                if not isinstance(parent,str) or not re.fullmatch(r"[0-9a-f]{12}",parent) or parent == current or operation not in ("again","vary","upscale","esrgan","edit"):
+                    return current
+                if isinstance(root,str) and re.fullmatch(r"[0-9a-f]{12}",root) and root != current:
+                    return root
+                current = parent
+            return uid
+
     # --- adding ---
     def _insert(self, uid, path, st, w, h, made: dict, **more) -> None:
         loras = [[x.get("name", "?"), x.get("weight", 1)] for x in made.get("loras") or [] if isinstance(x, dict)]
@@ -105,7 +132,7 @@ class Library:
         """A picture that was just drawn."""
         with self.lock, self.db:
             self._insert(uid, path, path.stat(), w, h, made, seconds=seconds, created=time.time())
-            self._dirs.pop(str(path.parent), None)
+            self._dirs[str(path.parent)] = 0
 
     def set_colors(self, colors: dict[str, str]) -> None:
         with self.lock, self.db:
@@ -119,20 +146,24 @@ class Library:
     def _walk(self, changed_only: bool):
         """Yield (folder, pictures in it) of every folder; with changed_only, of those whose date changed since."""
         roots = [str(r) for r in self.roots()]
+        inside = lambda d: any(d == r or d.startswith(r + os.sep) for r in roots)
         if changed_only:
             stack = [r for r in roots if r not in self._dirs]
-            for d, stamp in self._dirs.items():
+            for d, stamp in list(self._dirs.items()):
+                if not inside(d):
+                    self._dirs.pop(d,None)
+                    continue
                 try:
                     if os.stat(d).st_mtime_ns != stamp:
                         stack.append(d)
                 except OSError:
                     stack.append(d)
         else:
-            stack = roots
+            stack = list(roots)
         seen = set()
         while stack:
             d = stack.pop()
-            if d in seen:
+            if d in seen or not inside(d):
                 continue
             seen.add(d)
             try:
@@ -144,10 +175,13 @@ class Library:
                 # look at a folder that has just changed once more
                 self._dirs[d] = 0 if abs(time.time_ns() - stamp) < 2_500_000_000 else stamp
                 yield d, [e for e in entries if os.path.splitext(e.name)[1].lower() in SUFFIXES and e.is_file()]
-            except OSError:
+            except (FileNotFoundError, NotADirectoryError):
                 self._dirs.pop(d, None)
                 if d not in roots and any(d.startswith(r + os.sep) and os.path.isdir(r) for r in roots):
                     yield d, []  # deleted; a root that is gone is a drive that is not there now
+            except OSError:
+                self._dirs[d] = 0
+                yield d, None  # inaccessible is not deleted; retry and preserve its index
 
     def scan(self, full=True, progress=None) -> int:
         """Bring the index in line with the folders. Returns how many entries changed."""
@@ -159,20 +193,28 @@ class Library:
         by_dir: dict[str, set] = {}
         for p in known:
             by_dir.setdefault(os.path.dirname(str(self._abs(p))), set()).add(p)
-        fresh, seen_dirs = [], set()
+        fresh, seen_dirs, inaccessible = [], set(), set()
         for d, entries in folders:
+            if entries is None:
+                inaccessible.add(d)
+                continue
             seen_dirs.add(d)
             here = by_dir.get(d, set())
             for e in entries:
                 rel = self._rel(e.path)
                 here.discard(rel)
-                st = e.stat()
+                try:
+                    st = e.stat()
+                except OSError:
+                    self._dirs[d] = 0
+                    continue
                 old = known.get(rel)
                 if not old or (old["mtime"], old["bytes"]) != (st.st_mtime_ns, st.st_size):
                     fresh.append((e.path, st))
         if full:  # folders that are gone, but not those on a drive that is not there now
             alive = [str(r) for r in self.roots() if r.is_dir()]
-            lost = {p for d, ps in by_dir.items() if d in seen_dirs or not os.path.isdir(d) for p in ps
+            lost = {p for d, ps in by_dir.items() if (d in seen_dirs or not os.path.isdir(d))
+                    and not any(d == blocked or d.startswith(blocked + os.sep) for blocked in inaccessible) for p in ps
                     if any(d == r or d.startswith(r + os.sep) for r in alive)
                     or not any(d == str(r) or d.startswith(str(r) + os.sep) for r in self.roots())}
         else:
@@ -183,16 +225,27 @@ class Library:
             rows = []
             for path, st in fresh[i:i + 200]:
                 if time.time_ns() - st.st_mtime_ns < 300_000_000:
-                    self._dirs.pop(os.path.dirname(path), None)  # perhaps still being written: next time
+                    self._dirs[os.path.dirname(path)] = 0  # perhaps still being written: next time
                     if not full:
                         continue
                 try:
                     info = meta.read(path)
                     rows.append((path, st, info["w"], info["h"], meta.settings(info)))
-                except (OSError, ValueError, KeyError, IndexError):
+                except OSError:
+                    self._dirs[os.path.dirname(path)] = 0
+                    continue
+                except (ValueError, KeyError, IndexError):
                     continue
             with self.lock, self.db:
                 for path, st, w, h, made in rows:
+                    try:
+                        current = os.stat(path)
+                    except OSError:
+                        self._dirs[os.path.dirname(path)] = 0
+                        continue
+                    if (current.st_mtime_ns, current.st_size) != (st.st_mtime_ns, st.st_size):
+                        self._dirs[os.path.dirname(path)] = 0
+                        continue
                     old = moved.pop((st.st_mtime_ns, st.st_size), None)
                     if old:  # the same file under another name: it keeps its favourites and albums
                         lost.discard(old)
@@ -224,7 +277,10 @@ class Library:
                 self.db.execute("DELETE FROM album_images WHERE image=?", (row[0],))
                 self.db.execute("DELETE FROM images WHERE id=?", (row[0],))
                 self.db.execute("INSERT OR REPLACE INTO gone VALUES(?,?)", (uid, self._next()))
-                (self.config.thumbs / uid[:2] / f"{uid}.webp").unlink(missing_ok=True)
+                try:
+                    (self.config.thumbs / uid[:2] / f"{uid}.webp").unlink(missing_ok=True)
+                except OSError:
+                    pass  # A cache cleanup failure must not undo the index deletion.
 
     # --- for the browser ---
     def rows(self, since=0) -> dict:
@@ -234,14 +290,28 @@ class Library:
                 albums.setdefault(i, []).append(a)
             shared: dict[str, dict] = {k: {} for k in _SHARED}
             out = []
-            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-2])},lower(substr(path,-4))='.png' AS png FROM images WHERE rev>? ORDER BY created DESC, id DESC",
+            for r in self.db.execute(f"SELECT id,{','.join(COLUMNS[:-5])},params,lower(substr(path,-4))='.png' AS png FROM images WHERE rev>? ORDER BY created DESC, id DESC",
                                      (since,)):
                 row = []
+                try:
+                    obj = json.loads(r["params"] or "{}")
+                except (ValueError, TypeError):
+                    obj = {}
+                parent = obj.get("source_uid") if isinstance(obj, dict) else None
+                parent = parent if isinstance(parent, str) and re.fullmatch(r"[0-9a-f]{12}", parent) and parent != r["uid"] else None
+                operation = obj.get("source_operation") if isinstance(obj, dict) else None
+                if parent and not operation and r["kind"] == "upscale" and obj.get("scale") == 4:
+                    operation = "esrgan"
+                if operation not in ("again", "vary", "upscale", "esrgan", "edit"):
+                    parent = operation = None
+                root = obj.get("source_root") if isinstance(obj, dict) else None
+                root = root if parent and isinstance(root, str) and re.fullmatch(r"[0-9a-f]{12}", root) and root != r["uid"] else None
+                relation = {"source_uid":parent, "source_operation":operation if parent else None, "source_root":root}
                 for name in COLUMNS[:-1]:
-                    v = r[name]
+                    v = relation[name] if name in relation else r[name]
                     if name in _SHARED and v is not None:
                         v = shared[name].setdefault(v, len(shared[name]))
-                    elif name in ("created", "trashed") and v is not None:
+                    elif name == "trashed" and v is not None:
                         v = round(v)
                     elif name == "seconds" and v is not None:
                         v = round(v, 1)
@@ -301,54 +371,94 @@ class Library:
     def trash(self, uids: list[str]) -> list[str]:
         """Move pictures to the trash folder; they can be put back from there."""
         done = []
-        with self.lock, self.db:
-            for uid in uids:
+        with self.lock:
+            for uid in dict.fromkeys(uids):
                 r = self.db.execute("SELECT id, path, params FROM images WHERE uid=? AND trashed IS NULL", (uid,)).fetchone()
                 if not r:
                     continue
                 source = self._abs(r["path"])
                 target = self.config.trash / f"{uid}{source.suffix}"
-                if source.exists():
+                try:
+                    if not source.is_file() or source.is_symlink() or target.exists() or target.is_symlink():
+                        continue
                     shutil.move(source, target)
-                self.db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (f"trash:{uid}", json.dumps(r["path"])))
-                self.db.execute("UPDATE images SET path=?, trashed=?, rev=? WHERE id=?",
-                                (self._rel(target), time.time(), self._next(), r["id"]))
+                except OSError:
+                    continue
+                with self.db:
+                    self.db.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (f"trash:{uid}", json.dumps(r["path"])))
+                    self.db.execute("UPDATE images SET path=?, trashed=?, rev=? WHERE id=?",
+                                    (self._rel(target), time.time(), self._next(), r["id"]))
+                    self._dirs[str(source.parent)] = 0
                 done.append(uid)
         return done
 
     def restore(self, uids: list[str]) -> list[str]:
         done = []
-        with self.lock, self.db:
-            for uid in uids:
+        with self.lock:
+            for uid in dict.fromkeys(uids):
                 r = self.db.execute("SELECT id, path FROM images WHERE uid=? AND trashed IS NOT NULL", (uid,)).fetchone()
                 home = self.kv(f"trash:{uid}")
                 if not r or not home:
                     continue
+                source = self._abs(r["path"])
                 target = self._abs(home)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                while target.exists():
-                    target = target.with_name(f"{target.stem}-r{target.suffix}")
-                if self._abs(r["path"]).exists():
-                    shutil.move(self._abs(r["path"]), target)
-                self.db.execute("UPDATE images SET path=?, trashed=NULL, rev=? WHERE id=?",
-                                (self._rel(target), self._next(), r["id"]))
-                self.db.execute("DELETE FROM kv WHERE k=?", (f"trash:{uid}",))
+                try:
+                    if not source.is_file() or source.is_symlink():
+                        continue
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    while target.exists() or target.is_symlink():
+                        target = target.with_name(f"{target.stem}-r{target.suffix}")
+                    shutil.move(source, target)
+                except OSError:
+                    continue
+                with self.db:
+                    self.db.execute("UPDATE images SET path=?, trashed=NULL, rev=? WHERE id=?",
+                                    (self._rel(target), self._next(), r["id"]))
+                    self.db.execute("DELETE FROM kv WHERE k=?", (f"trash:{uid}",))
+                    self._dirs[str(target.parent)] = 0
                 done.append(uid)
         return done
 
-    def purge(self, uids: list[str]) -> int:
-        """Delete for good, and only what is in the trash."""
+    def purge(self, uids: list[str], direct=False) -> int:
+        """Permanently remove selected pictures. Live pictures require explicit direct intent."""
         n = 0
-        with self.lock, self.db:
-            for uid in uids:
-                r = self.db.execute("SELECT path FROM images WHERE uid=? AND trashed IS NOT NULL", (uid,)).fetchone()
-                if r:
+        with self.lock:
+            for uid in dict.fromkeys(uids):
+                if not re.fullmatch(r"[0-9a-f]{12}", uid):
+                    continue
+                r = self.db.execute("SELECT path, trashed, mtime, bytes FROM images WHERE uid=?", (uid,)).fetchone()
+                if not r or (r["trashed"] is None and not direct):
+                    continue
+                try:
                     path = self._abs(r["path"])
-                    if path.parent == self.config.trash:
-                        path.unlink(missing_ok=True)
+                    if path.suffix.lower() not in SUFFIXES or path.is_symlink():
+                        continue
+                    resolved = path.resolve()
+                    if r["trashed"] is not None:
+                        if resolved.parent != self.config.trash.resolve() or path.stem != uid:
+                            continue
+                    else:
+                        # Do not unlink arbitrary/stale paths, or a file reached through an escaping symlink.
+                        if not any(resolved.is_relative_to(root.resolve()) for root in self.roots()):
+                            continue
+                        if not path.is_file():
+                            continue
+                    # A trashed file may already be absent, but a replacement is not the original.
+                    if path.exists():
+                        if not path.is_file():
+                            continue
+                        st = path.stat()
+                        if (st.st_mtime_ns, st.st_size) != (r["mtime"], r["bytes"]):
+                            continue
+                    path.unlink(missing_ok=True)
+                except (OSError, RuntimeError):
+                    continue  # A failed item must not hide earlier successful deletions.
+                with self.db:
                     self.db.execute("DELETE FROM kv WHERE k=?", (f"trash:{uid}",))
                     self._forget([uid])
-                    n += 1
+                    if r["trashed"] is None:
+                        self._dirs[str(path.parent)] = 0
+                n += 1
         return n
 
     def close(self) -> None:

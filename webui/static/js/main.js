@@ -1,9 +1,9 @@
 // Puts the page together: the bar at the top, the two views, keys, dropped files, messages.
-import { h, effect, icon, t, setLanguage, stored, typing, key, duration, signal, panel } from './core.js';
-import { boot, openForm, connect, sync, view, queue, server, toasts, dismiss, on, api, failed, toast, live, form, undo, favourite, fill, pictures, values, replaced } from './store.js';
+import { h, effect, icon, t, setLanguage, stored, typing, key, duration, signal, panel, singleShortcut } from './core.js';
+import { boot, openForm, connect, sync, view, queue, progress, server, toasts, dismiss, on, api, failed, toast, live, form, undo, favourite, fill, pictures, values, replaced } from './store.js';
 import { iconButton, button } from './controls.js';
 import { composer, start, tagDock } from './composer.js';
-import { stage, strip, focus, fraction, beat, remove, openQueue } from './stage.js';
+import { stage, strip, focus, fraction, paintProgress, beat, remove, openQueue, moveHome, closeHomeFamily, queueShortcut } from './stage.js';
 import { browse, browseKey } from './browse.js';
 import { mark, chip } from './meter.js';
 import { openSettings, openPalette, notify } from './dialogs.js';
@@ -29,11 +29,12 @@ function now() {
   const text = h('span');
   beat(() => {
     const [f, left] = fraction();
-    bar.style.transform = `scaleX(${f})`;
-    text.textContent = queue.peek().current ? (left ? duration(Math.ceil(left)) : '…') : '';
-    document.title = queue.peek().current ? `${Math.round(f * 100)}% ・ anima-cpu` : 'anima-cpu';
+    paintProgress(bar, f);
+    const p = progress.peek();
+    text.textContent = queue.peek().current ? (left ? duration(Math.ceil(left)) : p?.stage.startsWith('upscale') && f !== null ? `${Math.floor(f * 100)}%` : '…') : '';
+    document.title = queue.peek().current ? `${f === null ? '…' : Math.floor(f * 100) + '%'} ・ anima-cpu` : 'anima-cpu';
   });
-  return () => (queue.v.current || queue.v.count ? h('button.now', { type: 'button', title: t('描いています'), onclick: (e) => openQueue(e.currentTarget) }, h('span.track', bar), queue.v.paused && !queue.v.current ? t('停止中') : text, queue.v.count ? h('em', `+${queue.v.count}`) : null) : null);
+  return () => (queue.v.current || queue.v.count ? h('button.now', { type: 'button', title: t('描いています')+' (Q)', 'aria-keyshortcuts':'Q', onclick: (e) => openQueue(e.currentTarget) }, h('span.track', bar), queue.v.paused && !queue.v.current ? t('停止中') : text, queue.v.count ? h('em', `+${queue.v.count}`) : null) : null);
 }
 
 function messages() {
@@ -86,20 +87,32 @@ function keys(e) {
   const k = e.key.toLowerCase();
   if (mod && e.key === 'Enter') { e.preventDefault(); if (!document.querySelector('dialog[open]')) start(); return; }
   if (mod && k === 'k') { e.preventDefault(); if (!document.querySelector('dialog[open]')) openPalette(); return; }
+  // Only Q may dismiss an already-open queue popover; other overlays keep
+  // their own keyboard scope. The viewer has its own handler.
+  if(singleShortcut(e)&&k==='q'&&!document.querySelector('dialog[open]')&&document.querySelector('.queuepop:popover-open')){
+    if(queueShortcut()){e.preventDefault();return;}
+  }
   if (document.querySelector('dialog[open], [popover]:popover-open:not(.toasts)')) return;
   if (typing(e.target) || typing()) { if (e.key === 'Escape' && !e.isComposing) document.activeElement.blur(); return; }
+  if(singleShortcut(e)){
+    if(k==='m'){
+      const control=document.querySelector(view.peek()==='draw'?'.strip-group-toggle':'.group-toggle');
+      if(control&&!control.disabled&&control.getClientRects().length){e.preventDefault();control.click();return;}
+    }
+    if(k==='b'&&view.peek()==='draw'&&closeHomeFamily()){e.preventDefault();return;}
+    if(k==='q'&&queueShortcut()){e.preventDefault();return;}
+  }
+  if(e.repeat&&['delete','backspace'].includes(k)){e.preventDefault();return;}
+  if(e.isComposing||e.keyCode===229)return;
   if (mod && k === 'z') { e.preventDefault(); undo(); return; }
   if (view.peek() === 'browse' && browseKey(e)) { e.preventDefault(); return; }
   if (mod || e.altKey) return;
+  if(view.peek()==='draw'&&e.target.closest?.('.strip button')&&(e.key==='Enter'||e.key===' '))return;
+  if(view.peek()==='draw'&&e.key==='Escape'&&closeHomeFamily()){e.preventDefault();return;}
   const p = get(focus.peek());
   const act = { 1: () => { view.v = 'draw'; }, 2: () => { view.v = 'browse'; }, '/': () => { view.v = 'browse'; setTimeout(() => document.getElementById('search')?.focus()); }, '?': () => openSettings(4), p: () => { view.v = 'draw'; setTimeout(() => document.querySelector('.ink .prompt')?.focus()); },
-    ...(view.peek() === 'draw' && p ? { f: () => favourite([p.uid], !p.fav), g: () => again(p), r: () => reuse(p), s: () => download([p.uid]), delete: () => remove(p.uid), backspace: () => remove(p.uid), enter: () => openViewer(live(), p.uid), arrowdown: () => move(1), arrowup: () => move(-1), arrowright: () => move(1), arrowleft: () => move(-1) } : {}) }[k];
+    ...(view.peek() === 'draw' && p ? { f: () => favourite([p.uid], !p.fav), g: () => again(p), r: () => reuse(p), s: () => download([p.uid]), delete: () => remove(p.uid), backspace: () => remove(p.uid), enter: () => openViewer(live(), p.uid), arrowdown: () => moveHome(1), arrowup: () => moveHome(-1), arrowright: () => moveHome(1), arrowleft: () => moveHome(-1) } : {}) }[k];
   if (act) { e.preventDefault(); act(); }
-}
-function move(by) {
-  const list = live();
-  const next = list[list.findIndex((p) => p.uid === focus.peek()) + by];
-  if (next) { focus.v = next.uid; document.querySelector(`.mini[data-uid="${next.uid}"]`)?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
 }
 
 // --- when everything is drawn ---

@@ -126,7 +126,7 @@ function live(el, fn) {
 
 const SVG = 'http://www.w3.org/2000/svg';
 const ICONS = {
-  search: 'M9 3.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11M13 13l3.8 3.8', x: 'M5 5l10 10M15 5L5 15', plus: 'M10 4v12M4 10h12',
+  search: 'M9 3.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11M13 13l3.8 3.8', x: 'M5 5l10 10M15 5L5 15', plus: 'M10 4v12M4 10h12', minus:'M4 10h12', stack:'M5 7h11v10H5zM3 13V3h10v2', individual:'M4 4h12v12H4z',
   check: 'M4 10.5l4 4 8-9', heart: 'M10 16.5S3.5 12.6 3.5 8A3.5 3.5 0 0 1 10 6.2 3.5 3.5 0 0 1 16.500 8c0 4.600-6.500 8.500-6.500 8.500z',
   trash: 'M4 5.500h12M8 5.500V4h4v1.500M5.500 5.500l.7 10.500h7.600l.7-10.500M8.500 8.500v5M11.500 8.500v5',
   down: 'M10 3.500v9M6.500 9.500L10 13l3.500-3.500M4 16.500h12', copy: 'M7.500 7.500h8v8h-8zM12.500 7.500v-3h-8v8h3',
@@ -216,6 +216,13 @@ export function stored(key, value) {
 }
 export const typing = (el = document.activeElement) => !!el && (el.tagName === 'TEXTAREA' || el.isContentEditable
   || (el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button'].includes(el.type)));
+// New single-key actions are deliberately inert while editing, composing,
+ // holding a modifier or repeating a key. Preserve native control behavior.
+export function singleShortcut(e) {
+  const editing=el=>!!el?.closest?.('input,textarea,select,[contenteditable]:not([contenteditable="false"])');
+  return !e.defaultPrevented&&!e.isComposing&&e.keyCode!==229&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
+    !editing(e.target)&&!editing(document.activeElement);
+}
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 export const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 export const key = (k) => (mac ? k.replace('Ctrl', '⌘').replace('Alt', '⌥').replace('Shift', '⇧') : k);

@@ -1,7 +1,7 @@
 // The computer at a glance. The mark of the page is the CPU itself: one cell for each core, lit by its work.
 import { h, effect, signal, t, gib, duration, panel } from './core.js';
 import { monitor, history, engine, server, api, failed, queue, settings, online } from './store.js';
-import { button, popover } from './controls.js';
+import { button, iconButton, popover } from './controls.js';
 
 const ink = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -62,8 +62,27 @@ function curve(canvas, w, hgt) {
   g.globalAlpha = 0.14; g.fillStyle = ink('--ac'); g.fill(); g.globalAlpha = 1;
 }
 
+const meterPanel = signal(null);
 export function chip() {
-  return h('button.meter', { type: 'button', title: t('パソコンの様子'), onclick: (e) => openMeter(e.currentTarget) },
+  let pressedOpen = false;
+  return h('button.meter', { type: 'button', title: t('パソコンの様子'),
+    'aria-expanded': () => String(!!meterPanel.v),
+    onpointerdown: () => { pressedOpen = !!meterPanel.peek(); },
+    onpointercancel: () => { pressedOpen = false; },
+    onkeydown: (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault(); e.stopPropagation(); pressedOpen=false;
+        if(!e.repeat)e.currentTarget.click();
+      }
+    },
+    onclick: (e) => {
+      const wasOpen = (e.detail !== 0 && pressedOpen) || !!meterPanel.peek();
+      pressedOpen=false;
+      if(wasOpen) {
+        meterPanel.peek()?.close();
+        e.currentTarget.focus({preventScroll:true});
+      } else openMeter(e.currentTarget);
+    } },
     () => { // rebuilt only when it switches between these states
       if (!online.v) return h('span.off', t('接続が切れました'));
       if (settings.v.monitor === false) return h('span', t('エンジン'));
@@ -81,8 +100,9 @@ const openMeter = panel((anchor) => {
   effect(() => { const m = monitor.v; if (m) { curve(line, 312, 74); cells(map, coresOf(m), 312, 46, 3, 2.5); } });
   const bar = (part, all, extra) => h('div.gauge', h('i', { style: { width: `${Math.min(100, part / all * 100)}%` } }), extra ? h('i.sub', { style: { width: `${Math.min(100, extra / all * 100)}%` } }) : null);
   const fact = (name, value) => h('div.fact', h('dt', name), h('dd', value));
-  popover(anchor, h('div.meterbox',
-    () => (settings.v.monitor === false ? h('p.none', t('リソースの表示は設定で切ってあります')) : [
+  const pop = popover(anchor, h('div.meterbox',
+    h('div.composer-pop-head.meter-head',h('b',t('エンジン')),iconButton('x',t('閉じる'),()=>{pop.close();anchor.focus({preventScroll:true});},{class:'ib composer-pop-close'})),
+    h('div.meter-body', () => (settings.v.monitor === false ? h('p.none', t('リソースの表示は設定で切ってあります')) : [
       h('div.sec', h('h3', server.v.computer.cpu), h('span.fill'), h('b.big', () => `${monitor.v?.cpu ?? 0}%`)),
       line, h('div.sec.tight', h('h4', t('{n}コア', { n: server.v.computer.cores }))), map,
       h('div.sec.tight', h('h4', t('メモリ')), h('span.fill'), h('span.dim', () => (monitor.v ? `${gib(monitor.v.mem[0])} / ${gib(monitor.v.mem[1])} GB` : ''))),
@@ -96,5 +116,9 @@ const openMeter = panel((anchor) => {
     h('div.sec.tight', h('h4', t('描画エンジン'))),
     h('dl', fact(t('状態'), () => t(STATES[engine.v.state] || STATES.off)), () => (monitor.v?.engine && engine.v.state !== 'off' ? fact(t('専有メモリ'), `${gib(monitor.v.engine[0])} GB`) : null)),
     h('div.actions', () => (engine.v.state === 'ready' && !queue.v.current ? button('bolt', t('メモリを空ける'), () => api('/api/engine', {}).catch(failed), { title: t('モデルをいま手放します。次の 1 枚は読み込みの分だけ長くかかります') }) : null)),
-    h('p.fine', () => (monitor.v && settings.v.monitor !== false ? t('この表示の負荷: 1回 {n} ミリ秒、{s}ごと。ページを見ていない間は止まります', { n: monitor.v.cost.toFixed(2), s: duration(settings.v.monitor_interval).replace('.0', '') }) : ''))), { align: 'end', cls: 'meterpop' });
+    h('p.fine', () => (monitor.v && settings.v.monitor !== false ? t('この表示の負荷: 1回 {n} ミリ秒、{s}ごと。ページを見ていない間は止まります', { n: monitor.v.cost.toFixed(2), s: duration(settings.v.monitor_interval).replace('.0', '') }) : '')))), { align: 'end', cls: 'meterpop', safe:true });
+  meterPanel.v=pop;
+  const relocate=()=>{if(pop.el.matches(':popover-open'))pop.place();};
+  addEventListener('resize',relocate);
+  pop.el.addEventListener('beforetoggle',e=>{if(e.newState==='closed'){removeEventListener('resize',relocate);if(meterPanel.peek()===pop)meterPanel.v=null;}});
 });

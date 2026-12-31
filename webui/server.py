@@ -37,7 +37,7 @@ from app import meta
 from app.engine import Engine
 from app.httpd import HTTPError, Request, Response, Server, event_stream, file_reply, log, reply
 from app.jobs import esrgan_available, FIELDS, Queue, normalize
-from app.library import Library
+from app.library import Library, COLUMNS
 from app.loras import Loras
 from app.monitor import Monitor
 from app.thumbs import Thumbs
@@ -54,6 +54,8 @@ class App:
         self.loras = Loras(self.config)
         self.engine = Engine(self.config, lambda: self.publish("engine", self.engine.status()))
         self.thumbs = Thumbs(self.config, self._colors)
+        self.thumbs.exists = lambda uid: self.library.path(uid) is not None
+        self.edit_inputs = {}  # bounded verified /api/use source-input associations, current process only
         self.queue = Queue(self.config, self.engine, self.library, self.loras, self.thumbs, self.publish)
         self.thumbs.busy = lambda: self.queue.current is not None
         self.monitor = Monitor(str(self.config.home))
@@ -162,6 +164,33 @@ class App:
             path.write_bytes(data)
         return name
 
+    def _verified_edit_source(self, uid: str, name: str) -> bool:
+        """Recover an association after restart only from the identical normalized bytes."""
+        if not re.fullmatch(r"[0-9a-f]{12}", uid) or not re.fullmatch(r"[0-9a-f]{12}\.(png|jpg|webp)", name):
+            return False
+        source = self.library.path(uid)
+        target = self.config.inputs / name
+        try:
+            if not source or source.is_symlink() or target.is_symlink() or not source.is_file() or not target.is_file():
+                return False
+            if source.stat().st_size > IMAGE_LIMIT or target.stat().st_size > IMAGE_LIMIT:
+                return False
+            data = source.read_bytes()
+            ext = ".png" if data.startswith(meta.PNG) else ".jpg" if data[:2] == b"\xff\xd8" else ".webp" if data[8:12] == b"WEBP" else ""
+            if ext != Path(name).suffix:
+                return False
+            if ext == ".png":
+                data = meta.png_with_text(data, {})
+            if hashlib.blake2b(data, digest_size=6).hexdigest() != name.split(".")[0] or target.stat().st_size != len(data):
+                return False
+            with target.open("rb") as reader:
+                for start in range(0, len(data), 1 << 20):
+                    if reader.read(1 << 20) != data[start:start + (1 << 20)]:
+                        return False
+                return not reader.read(1)
+        except (OSError, ValueError, KeyError, IndexError):
+            return False
+
     async def _zip(self, uids: list[str], clean: bool, writer) -> None:
         class Sink:
             """zipfile writes here, piece by piece; nothing is kept."""
@@ -232,7 +261,8 @@ class App:
         @route("GET", "/api/images")
         async def _(req):
             since = int(req.query.get("since", "0")) if req.query.get("since", "0").isdigit() else 0
-            tag = f'"{library.rev}"'
+            schema = hashlib.blake2b("|".join(COLUMNS).encode(),digest_size=6).hexdigest()
+            tag = f'"{queue.epoch}-{schema}-{library.rev}"'
             if not since and req.headers.get("if-none-match") == tag:
                 return Response(status=304, headers={"ETag": tag})
             res = reply(await app.run(library.rows, since if since <= library.rev else 0))
@@ -275,11 +305,15 @@ class App:
         async def _(req):
             uid = req.args[0]
             path = app.thumbs.path(uid)
+            source = library.path(uid)
+            if not source:
+                raise HTTPError(404)
             if not path.exists():
-                source = library.path(uid)
-                if not source or not source.is_file():
+                if not source.is_file():
                     raise HTTPError(404)
                 await app.thumbs.get(uid, source)
+                if not library.path(uid):
+                    raise HTTPError(404)
                 if not path.exists():
                     return file_reply(source, cache="no-cache")
             return file_reply(path)
@@ -292,6 +326,12 @@ class App:
             if what == "fav":
                 await app.run(library.set_fav, uids, bool(body.get("fav")))
                 done = uids
+            elif what == "purge":
+                # Existing trash-only callers are preserved; direct is only the literal boolean true.
+                done = await app.run(library.purge, uids, body.get("direct") is True)
+                for uid in set(uids):
+                    if not library.path(uid):
+                        await app.thumbs.remove(uid)
             else:
                 done = await app.run(getattr(library, what), uids)
             app.publish("library", {"rev": library.rev})
@@ -340,7 +380,21 @@ class App:
             params, variants = body.get("params"), body.get("variants")
             if not isinstance(params, dict) or not (variants is None or isinstance(variants, list) and all(isinstance(v, dict) for v in variants)):
                 raise ValueError("params")
-            return reply({"jobs": queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")))})
+            origin = body.get("origin")
+            edit_source = body.get("edit_source")
+            if edit_source is not None:
+                if origin is not None or not isinstance(edit_source, str) or not isinstance(params.get("init"), str) or not params.get("mask"):
+                    raise ValueError("edit_source")
+                key = (edit_source, params["init"])
+                if key not in app.edit_inputs:
+                    if not await app.run(app._verified_edit_source, edit_source, params["init"]):
+                        raise HTTPError(409,"edit_source_unverified")
+                    app.edit_inputs[key] = True
+                    if len(app.edit_inputs) > 512:
+                        app.edit_inputs.pop(next(iter(app.edit_inputs)))
+            existing = queue.in_operation(origin) if isinstance(origin, str) else []
+            jobs = queue.submit(params, body.get("count", 1), bool(body.get("repeat")), variants, bool(body.get("front")), origin, edit_source)
+            return reply({"jobs": jobs, **({"deduplicated": True} if existing else {})})
 
         @route("POST", "/api/upscale")
         @checked
@@ -348,7 +402,10 @@ class App:
             body = await req.json()
             if not isinstance(body, dict):
                 raise ValueError("uid")
-            return reply({"jobs": queue.submit_upscale(body.get("uid"))})
+            uid = body.get("uid")
+            existing = queue.in_operation(f"{uid}:esrgan:1") if isinstance(uid, str) else []
+            jobs = queue.submit_upscale(uid)
+            return reply({"jobs": jobs, **({"deduplicated": True} if existing else {})})
 
         @route("POST", "/api/estimate")
         @checked
@@ -415,7 +472,14 @@ class App:
             if not path or not path.is_file() or body.get("as") not in ("ref", "init"):
                 raise HTTPError(404)
             data = await app.run(path.read_bytes)
-            return reply({"name": await app.run(app._store, config.refs if body["as"] == "ref" else config.inputs, data)})
+            name = await app.run(app._store, config.refs if body["as"] == "ref" else config.inputs, data)
+            if body["as"] == "init":
+                key = (str(body.get("uid")), name)
+                app.edit_inputs.pop(key, None)
+                app.edit_inputs[key] = True
+                if len(app.edit_inputs) > 512:
+                    app.edit_inputs.pop(next(iter(app.edit_inputs)))
+            return reply({"name": name})
 
         @route("POST", "/api/inspect")
         async def _(req):

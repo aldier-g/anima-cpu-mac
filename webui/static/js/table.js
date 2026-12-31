@@ -27,7 +27,7 @@ export const openTable = panel((batch) => {
     if (!list.length) return null;
     return h('div.table', { style: { 'grid-template-columns': `${lines.length > 1 || lines[0] ? 'max-content ' : ''}repeat(${columns.length}, minmax(130px, 1fr))` } },
       lines.length > 1 || lines[0] ? h('span') : null, columns.map((c) => h('b', c)),
-      lines.map((l) => [l ? h('b.line', l) : lines.length > 1 ? h('b') : null, columns.map((c) => { const p = at(c, l); return p ? h('button', { type: 'button', style: { 'aspect-ratio': `${p.w}/${p.h}`, background: `#${p.color || '333'}` }, onclick: () => openViewer(list, p.uid) }, h('img', { src: columns.length > 4 ? `/thumb/${p.uid}` : `/img/${p.uid}`, alt: '', loading: 'lazy' })) : h('span.cell'); })]));
+      lines.map((l) => [l ? h('b.line', l) : lines.length > 1 ? h('b') : null, columns.map((c) => { const p = at(c, l); return p ? h('button', { type: 'button', style: { 'aspect-ratio': `${p.w}/${p.h}`, background: `#${p.color || '333'}` }, onclick: () => openViewer(list,p.uid,null,"custom") }, h('img', { src: columns.length > 4 ? `/thumb/${p.uid}` : `/img/${p.uid}`, alt: '', loading: 'lazy' })) : h('span.cell'); })]));
   }, { cls: 'full', foot: [button('down', t('画像として保存'), () => save(layout()), { class: 'btn primary' })] });
 });
 

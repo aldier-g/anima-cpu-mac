@@ -1,6 +1,6 @@
 // Choosing LoRAs, reference pictures and underdrawings, and painting the part to redraw.
 import { h, signal, icon, t, bytes, clamp, untracked, panel } from './core.js';
-import { api, failed, toast, loras, form, live, view } from './store.js';
+import { api, failed, toast, loras, form, live, view, editSource } from './store.js';
 import { dialog, button, iconButton, slider, choose, textField } from './controls.js';
 import { words, hasTag, toggleTag } from './editor.js';
 
@@ -86,18 +86,20 @@ export async function useFile(file, as) {
     put(name, as);
   } catch (e) { failed(e); }
 }
-export async function usePicture(p, as) {
+export async function usePicture(p, as, { edit = false, newReference = false } = {}) {
   try {
     const { name } = await api('/api/use', { uid: p.uid, as });
     if (as === 'init') { sizeFor(p.w, p.h); if (!form.prompt.peek()) form.prompt.v = p.prompt; }
     put(name, as);
+    if (as === 'ref' && newReference) { editSource.v = null; form.init.v = ''; form.mask.v = ''; }
+    if (as === 'init' && edit) editSource.v = {uid:p.uid,input:name};
     view.v = 'draw';
     toast(as === 'ref' ? t('参照画像にしました。描きたい場面をプロンプトに書いてください') : t('下絵にしました'));
   } catch (e) { failed(e); }
 }
 function put(name, as) {
   if (as === 'ref') form.ref.v = name;
-  else { form.init.v = name; form.mask.v = ''; }
+  else { editSource.v = null; form.init.v = name; form.mask.v = ''; }
 }
 const pictureDialog = panel((title, note, as, recent) => {
   const el = dialog(title, h('div.picbox',

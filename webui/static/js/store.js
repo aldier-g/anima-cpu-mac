@@ -5,6 +5,28 @@ export const server = signal(null);       // /api/state
 export const settings = signal({});
 export const queue = signal({ current: null, waiting: [], count: 0, left: 0, paused: false });
 export const progress = signal(null);     // of the picture being drawn
+export const queueFeedback = signal(null); // short-lived receipt/outcome, not a second queue
+let queueFeedbackTimer = 0;
+const terminalReceipts = new Map();
+const terminalKinds = new Set(['done', 'error', 'cancelled']);
+export function showQueueFeedback(kind, text, jobId = null, ms = 2400) {
+  const stamp = performance.now();
+  if (jobId !== null && terminalKinds.has(kind)) {
+    terminalReceipts.delete(jobId);
+    terminalReceipts.set(jobId, stamp);
+    if (terminalReceipts.size > 32) terminalReceipts.delete(terminalReceipts.keys().next().value);
+  }
+  clearTimeout(queueFeedbackTimer);
+  queueFeedback.v = { kind, text, jobId, stamp };
+  queueFeedbackTimer = setTimeout(() => { queueFeedback.v = null; }, ms);
+}
+export function acknowledgePictureJobs(jobs, started) {
+  const now = performance.now();
+  for (const [id, stamp] of terminalReceipts) if (now - stamp > 30000) terminalReceipts.delete(id);
+  const last = queueFeedback.peek();
+  if (jobs.some((id) => terminalReceipts.has(id)) || (last && terminalKinds.has(last.kind) && last.stamp >= started)) return;
+  showQueueFeedback('accepted', t('待ち列に追加しました'));
+}
 export const engine = signal({ state: 'off' });
 export const monitor = signal(null);
 export const history = [];                // of the monitor, for its curve
@@ -22,7 +44,7 @@ export async function api(path, body, raw) {
   let res;
   try { res = await fetch(path, options); } catch { throw new Error(t('サーバーにつながりません。起動しているか確認してください')); }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(t(data.error || '') || `HTTP ${res.status}`);
+  if (!res.ok) { const error=new Error(t(data.error||'')||`HTTP ${res.status}`);error.status=res.status;error.code=data.error;throw error; }
   return data;
 }
 
@@ -54,12 +76,15 @@ function unpack(data) {
     return o;
   });
 }
-let syncing = null;
+let syncing = null,libraryGeneration=0;
 export function sync(want = Infinity) {
   if (want <= pictures.rev) return Promise.resolve();
+  if (syncing) return syncing.then(() => Number.isFinite(want) && pictures.rev < want ? sync(want) : undefined);
+  const generation=libraryGeneration;
   syncing ||= (async () => {
     try {
       const data = await api(`/api/images${pictures.rev ? `?since=${pictures.rev}` : ''}`);
+      if(generation!==libraryGeneration)return;
       const rows = unpack(data);
       if (data.since) {
         for (const uid of data.gone) pictures.byId.delete(uid);
@@ -76,6 +101,10 @@ export function sync(want = Infinity) {
   })();
   return syncing;
 }
+function refreshLibrary() {
+  libraryGeneration++;pictures.rev=0;
+  return syncing?syncing.then(()=>sync()):sync();
+}
 export const live = () => pictures.all.filter((p) => !p.trashed);
 
 export async function favourite(uids, fav) {
@@ -91,14 +120,15 @@ export async function discard(uids) {
   changedAt.v++;
   try {
     const { done } = await api('/api/images/trash', { uids });
-    undoable.push(done);
-    toast(done.length > 1 ? t('{n}枚をゴミ箱に移しました', { n: done.length }) : t('ゴミ箱に移しました'), { label: t('元に戻す'), action: undo, ms: 8000 });
-  } catch (e) { failed(e); pictures.rev = 0; sync(); }
+    if(done.length)undoable.push(done);
+    if(done.length!==uids.length){await refreshLibrary();toast(t('一部の画像はゴミ箱に移せませんでした'),{kind:'bad',...(done.length?{label:t('元に戻す'),action:undo}:{}),ms:8000});}
+    else toast(done.length > 1 ? t('{n}枚をゴミ箱に移しました', { n: done.length }) : t('ゴミ箱に移しました'), { label: t('元に戻す'), action: undo, ms: 8000 });
+  } catch (e) { failed(e);refreshLibrary(); }
 }
 export async function undo() {
   const uids = undoable.pop();
   if (!uids) return;
-  try { await api('/api/images/restore', { uids }); toast(t('元に戻しました')); } catch (e) { failed(e); }
+  try { const {done}=await api('/api/images/restore',{uids});if(done.length!==uids.length){await refreshLibrary();toast(t('一部の画像は元に戻せませんでした'),{kind:'bad'});}else toast(t('元に戻しました')); } catch (e) { failed(e); }
 }
 export async function albumAct(action, uids, album, name) {
   try { return (await api('/api/images/album', { action, uids, album, name })).album; } catch (e) { failed(e); return null; }
@@ -117,7 +147,12 @@ function open(watching) {
   source = new EventSource(url);
   sourceFor = url;
   const handle = {
-    hello(d) { online.v = true; engine.v = d.engine; setQueue(d.queue); sync(d.rev); },
+    hello(d) { online.v=true;engine.v=d.engine;
+      const restarted=queue.peek().epoch&&queue.peek().epoch!==d.queue.epoch;
+      if(restarted){libraryGeneration++;pictures.rev=0;}
+      setQueue(d.queue);
+      if(restarted&&syncing)syncing.then(()=>sync());else sync(restarted?Infinity:d.rev);
+    },
     queue: setQueue,
     progress(d) { progress.v = { ...d, at: performance.now() }; },
     engine(d) { engine.v = d; },
@@ -128,8 +163,9 @@ function open(watching) {
     settings(d) { settings.v = d; },
     scan(d) { scanning.v = d.done < d.total ? d : null; },
     notice(d) { toast(t(d.text)); },
-    done() { drawn.v++; },
-    failed() {}, cancelled() {},
+    done(d) { drawn.v++; showQueueFeedback('done', t('生成が完了しました'), d.id); },
+    failed(d) { showQueueFeedback('error', d.message || t('生成に失敗しました'), d.id, 8000); },
+    cancelled(d) { showQueueFeedback('cancelled', t('中止しました'), d.id); },
   };
   for (const [name, fn] of Object.entries(handle)) {
     source.addEventListener(name, (e) => { const d = JSON.parse(e.data); fn(d); for (const l of listeners[name] || []) l(d); });
@@ -137,8 +173,18 @@ function open(watching) {
   source.onerror = () => { online.v = false; if (source && source.readyState === 2) setTimeout(connect, 2000); };
 }
 function setQueue(q) {
+  if (queue.peek().epoch && q.epoch !== queue.peek().epoch) {
+    terminalReceipts.clear();
+    clearTimeout(queueFeedbackTimer);
+    queueFeedback.v = null;
+    progress.v = null;
+  }
   queue.v = q;
   progress.v = q.current && { ...q.current.progress, at: performance.now() };
+  // A concurrent library fetch may have begun before the image was added.
+  const want = Math.max(0, ...Object.values(q.results || {}).map(r => r.rev || 0));
+  if (pictures.rev < want) sync(want).then(() => { if (pictures.rev < want) return sync(want); });
+
 }
 export function connect() {
   const seen = document.visibilityState === 'visible';
@@ -200,7 +246,11 @@ export function values() {
   for (const k in form) out[k] = form[k].peek();
   return out;
 }
+const savedEdit=stored('editSource');
+export const editSource=signal(savedEdit&&typeof savedEdit.uid==='string'&&/^[0-9a-f]{12}$/.test(savedEdit.uid)&&typeof savedEdit.input==='string'&&/^[0-9a-f]{12}\.(png|jpg|webp)$/.test(savedEdit.input)?savedEdit:null);
+effect(()=>stored('editSource',editSource.v));
 export function fill(params, { seed = true, inputs = true } = {}) {
+  if (inputs) editSource.v = null;
   const base = defaults();
   for (const k in form) {
     if (k === 'seed' && !seed) continue;
@@ -239,12 +289,22 @@ const ask = later(async () => {
 }, 30);
 
 export async function draw(extra = {}) {
-  const body = { params: { ...values(), ...extra.params }, count: extra.count ?? (endless.peek() ? 1 : count.peek()), repeat: extra.repeat ?? endless.peek(), variants: extra.variants };
+  const body = { params: { ...values(), ...extra.params }, count: extra.count ?? (endless.peek() ? 1 : count.peek()), repeat: extra.repeat ?? endless.peek(), variants: extra.variants, origin: extra.origin };
+  const edit = editSource.peek();
+  if (!body.origin && edit && body.params.init === edit.input && body.params.mask && !extra.params?.init) body.edit_source = edit.uid;
   const idle = !queue.peek().current;
   try {
-    const { jobs } = await api('/api/generate', body);
+    const { jobs, deduplicated } = await api('/api/generate', body);
+    if (deduplicated) jobs.deduplicated = true;
     document.dispatchEvent(new CustomEvent('drawing', { detail: { jobs, idle } }));
     return jobs;
-  } catch (e) { failed(e); return null; }
+  } catch (e) {
+    if(body.edit_source&&e.status===409&&e.code==='edit_source_unverified'){
+      if(editSource.peek()===edit)editSource.v=null;
+      failed(new Error(t('元画像との関連付けを確認できません。元画像から「一部を直す」を選び直すか、もう一度描くと派生扱いなしで生成します。')));
+      return null;
+    }
+    if(extra.origin)throw e;failed(e);return null;
+  }
 }
 export const queueAct = (action, job) => api('/api/queue', { action, job }).catch(failed);

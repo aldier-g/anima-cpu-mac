@@ -2,7 +2,7 @@
 import { h, effect, computed, signal, icon, t, duration, stored, key, untracked, panel, lang } from './core.js';
 import { server, queue, form, count, endless, formTime, effortTimes, firstPass, RATIOS, EFFORTS, START, QUALITY, defaults, draw, queueAct,
   loras, presets, pictures, changedAt, api, failed, toast, dismiss, values, fill, live, replaced, view } from './store.js';
-import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask } from './controls.js';
+import { segmented, slider, toggle, select, textField, row, button, iconButton, popover, menu, ask, hintButton } from './controls.js';
 import { promptBox, words, hasTag, toggleTag, without, written, putBack } from './editor.js';
 import { loadTags, tags, surprise, suggest } from './tags.js';
 import { pickLora, pickReference, pickInit, paintMask, loraCover } from './pickers.js';
@@ -29,13 +29,73 @@ export function composer() {
           h('button.chip', { type: 'button', 'aria-pressed': () => (form.prefix.v ? 'true' : 'false'), title: () => t('先頭に付ける言葉: {x}', { x: form.prefix.v || stored('prefix') || QUALITY }), onclick: () => togglePrefix() }, icon('star', 14), t('品質タグ')),
           h('span.fill'), wipe(prompt))),
       h('div.tools',
-        button('tag', t('タグ'), (e) => (docked.peek() ? dock(false) : openTags(e.currentTarget)), { title: t('日本語のタグ一覧から選ぶ'), class: 'btn tag-open', 'aria-expanded': () => (band.v ? String(docked.v) : null) }),
+        panelButton('tag', 'タグ', '日本語のタグ一覧から選ぶ', 'tag', openTags, 'tag-open'),
         button('dice', t('おまかせ'), () => { const was = values(); form.prompt.v = surprise(); if (was.prompt && !made.has(was.prompt)) replaced(was, t('場面をつくりました')); made.add(form.prompt.v); }, { title: t('場面を思いつきで作る') }),
-        button('clock', t('履歴'), (e) => openHistory(e.currentTarget), { title: t('使ったプロンプトから選ぶ') }),
-        button('folder', t('プリセット'), (e) => openPresets(e.currentTarget), { title: t('設定をまとめて保存・呼び出し') })),
+        panelButton('clock', '履歴', '使ったプロンプトから選ぶ', 'history', openHistory),
+        panelButton('folder', 'プリセット', '設定をまとめて保存・呼び出し', 'preset', openPresets)),
       materials(), shape(), effort(), more()),
     foot(prompt));
   return Object.assign(root, { prompt });
+}
+
+// The native auto popover can light-dismiss between pointerdown and click.
+// Remember what was open at pointerdown so a second press cannot reopen it.
+const activePanel = signal(null);
+let panelRequest = 0;
+const panelOpen = (kind) => (kind === 'tag' && docked.v) || activePanel.v?.kind === kind;
+function panelButton(name, text, title, kind, open, cls = '') {
+  let pressedOpen = false;
+  return button(name, t(text), (e) => {
+    const toggleOff = (e.detail !== 0 && pressedOpen) || !!panelOpen(kind);
+    pressedOpen = false;
+    if (toggleOff) {
+      ++panelRequest;
+      if (kind === 'tag' && docked.peek()) dock(false);
+      const active = activePanel.peek();
+      if (active?.kind === kind) active.pop.close();
+      e.currentTarget.focus({ preventScroll: true });
+    } else open(e.currentTarget);
+  }, { title: t(title), class: `btn composer-pop-open ${cls}`, 'aria-expanded': () => String(!!panelOpen(kind)),
+    onpointerdown: () => { pressedOpen = !!panelOpen(kind); },
+    onpointercancel: () => { pressedOpen = false; },
+    onkeydown: (e) => { if ((e.key === 'Enter' || e.key === ' ') && !e.isComposing && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); pressedOpen = false; if (!e.repeat) e.currentTarget.click(); } } });
+}
+function ownPanel(kind, pop, anchor) {
+  const reposition = () => {
+    if (!pop.el.matches(':popover-open')) return;
+    const el=pop.el;
+    el.style.removeProperty('--composer-popup-height');
+    el.style.removeProperty('max-height');
+    pop.place();
+    if (!anchor || !PHONE_TAG_SHEET.matches) return;
+    const r=anchor.getBoundingClientRect(), css=getComputedStyle(document.documentElement);
+    const top=8+(parseFloat(css.getPropertyValue('--safe-top'))||0);
+    const bottom=innerHeight-8-(parseFloat(css.getPropertyValue('--safe-bottom'))||0);
+    const above=r.top-top-8, below=bottom-r.bottom-8;
+    if (r.bottom < top || r.top > bottom || Math.max(above,below)<120) return;
+    const down=below>=above, height=Math.floor(down?below:above);
+    el.style.setProperty('--composer-popup-height', `${height}px`);
+    el.style.maxHeight=`${height}px`;
+    el.style.top=`${down?r.bottom+8:r.top-el.offsetHeight-8}px`;
+  };
+  addEventListener('resize', reposition);
+  activePanel.v = { kind, pop };
+  reposition();
+  pop.el.addEventListener('beforetoggle', (e) => {
+    if (e.newState === 'closed') {
+      removeEventListener('resize', reposition);
+      if (activePanel.peek()?.pop === pop) activePanel.v = null;
+    }
+  });
+  return pop;
+}
+function panelClose(anchor, pop) {
+  pop.close();
+  if (anchor.isConnected) anchor.focus({ preventScroll: true });
+}
+function panelHeader(content, close, cls = '') {
+  return h('div', { class: `tagbox-top composer-pop-head ${cls}` }, content,
+    iconButton('x', t('閉じる'), close, { class: `ib composer-pop-close ${cls === 'tag-head' ? 'tag-close' : cls === 'dock-head' ? 'dock-close' : ''}` }));
 }
 
 // Empties the prompt; until the next edit the same button brings it back, and only it: other settings stay as they are now.
@@ -126,7 +186,7 @@ function effort() {
       h('span', t(e.name)), h('small', () => { const s = effortTimes.v[i]; return s ? duration(s) : t('{n}ステップ', { n: e.steps }); })))),
     h('div.pair',
       h('div', h('div.sec', h('h3', t('枚数'))), segmented(amount, [[1, '1'], [2, '2'], [4, '4'], [8, '8'], ['loop', icon('loop', 17), t('止めるまで描き続ける')]], { label: t('枚数') })),
-      h('div', h('div.sec', h('h3', t('シード'), h('span.hint', { title: t('絵の種になる番号。同じ番号と設定なら同じ絵になります'), tabIndex: 0 }, '?'))), seedField())));
+      h('div', h('div.sec', h('h3', t('シード'), hintButton(t('絵の種になる番号。同じ番号と設定なら同じ絵になります')))), seedField())));
 }
 
 function seedField() {
@@ -268,18 +328,27 @@ function chosenList() {
 
 const tagGroup = signal('人物');
 const tagQuery = signal('');
-// Where there is room the tags have a column of their own: open at first in a wide window, closed in a middling one.
-const WIDE = matchMedia('(min-width: 1440px)');
-const MIDDLE = matchMedia('(min-width: 1181px)');
-const bandNow = () => (WIDE.matches ? 'wide' : MIDDLE.matches ? 'middle' : '');
-const band = signal(bandNow());
-for (const m of [WIDE, MIDDLE]) m.addEventListener('change', () => { band.v = bandNow(); });
-const dockOpen = { wide: signal(stored('tags.wide') ?? true), middle: signal(stored('tags.middle') ?? false) };
-const docked = computed(() => !!band.v && dockOpen[band.v].v);
-function dock(open) { const at = band.peek(); if (!dockOpen[at]) return; dockOpen[at].v = open; stored(`tags.${at}`, open); }
+// Keep a useful composer, tag panel and stage width. On ordinary laptop
+// windows (including with browser sidebars) tags stay in the overlay.
+const WIDE = matchMedia('(min-width: 1500px)');
+const band = signal(WIDE.matches ? 'wide' : '');
+const dockOpen = signal(stored('tags.wide') ?? true);
+const docked = computed(() => !!band.v && dockOpen.v);
+function dock(open) { if (!band.peek()) return; dockOpen.v=open;stored('tags.wide',open); }
+WIDE.addEventListener('change',()=>{
+  const focused=document.activeElement, inDock=!!focused?.closest('.tagdock'), overlay=document.querySelector('.tagpop:popover-open');
+  band.v=WIDE.matches?'wide':'';
+  if(WIDE.matches&&overlay){
+    const inOverlay=overlay.contains(focused);
+    overlay.hidePopover();dock(true);
+    requestAnimationFrame(()=>{if(inOverlay){const box=document.querySelector('.tagdock');showGroup(box);firstFocus(box)?.focus({preventScroll:true});}});
+  }else if(inDock&&!WIDE.matches)requestAnimationFrame(()=>document.querySelector('.tag-open')?.focus({preventScroll:true}));
+});
 
 export const openTags = async (anchor, group) => {
+  const request = ++panelRequest;
   await loadTags();
+  if (request !== panelRequest || !anchor.isConnected) return;
   if (group) tagGroup.v = group;
   tagQuery.v = '';
   if (!band.peek()) { showTags(anchor); return; }
@@ -287,7 +356,7 @@ export const openTags = async (anchor, group) => {
   setTimeout(() => { const box = document.querySelector('.tagdock'); showGroup(box); firstFocus(box)?.focus(); });
 };
 // asked for what is chosen: its category, not the search
-const firstFocus = (box) => box?.querySelector(tagGroup.peek() === CHOSEN ? 'nav [aria-current="true"]' : 'input');
+const firstFocus = (box) => box?.querySelector(!tagQuery.peek().trim()&&tagGroup.peek() === CHOSEN ? 'nav [aria-current="true"]' : 'input');
 const showGroup = (box) => box?.querySelector('nav [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer') : anchor);  // leaves the prompt in sight
 
@@ -298,16 +367,15 @@ function tagBox(close, closeClass) {
   const contains = (item) => (cached.get(item.tag) || words(item.tag)).every((part) => selected.v.has(part));
   const entry = (name, i, number) => {
     const count = computed(number);
-    return h('button', { type: 'button', 'aria-current': () => (!tagQuery.v && tab.v === i ? 'true' : 'false'),
-      onclick: () => { tagQuery.v = ''; tagGroup.v = name; } },
-    t(name), () => count.v ? h('span.tag-badge', count.v) : null);
+    return h('button', { type: 'button', title:t(name), 'aria-current': () => (!tagQuery.v.trim() && tab.v === i ? 'true' : 'false'),
+      onclick: () => { tagQuery.v = ''; tagGroup.v = name; if(results)results.scrollTop=0; } },
+    h('span.tag-category-label',t(name)), () => count.v ? h('span.tag-badge', count.v) : null);
   };
   const category = (group, i) => entry(group.name, i, () => group.list.filter(contains).length);
   let results = null;
   const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (contains(item) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
-  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; } });
-  return h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
-    iconButton('x', t('閉じる'), close, { class: `ib ${closeClass}` })),
+  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; if(results)results.scrollTop=0; } });
+  return h('div.tagbox', panelHeader([icon('search', 16), search], close, closeClass),
     h('div.tagbox-in', h('nav', entry(CHOSEN, -1, () => selected.v.size), tags.groups.map(category)),
       h('div.taglist', { ref: (el) => { results = el; } }, () => {
         const query = tagQuery.v.trim();
@@ -325,7 +393,8 @@ function tagBox(close, closeClass) {
 // short, touch-first viewport as a sheet too, without opening the keyboard.
 const PHONE_TAG_SHEET = matchMedia('(max-width: 860px), (max-width: 1180px) and (max-height: 500px) and (pointer: coarse)');
 const showTags = panel((anchor) => {
-  const pop = popover(PHONE_TAG_SHEET.matches ? anchor : beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
+  const pop = ownPanel('tag', popover(PHONE_TAG_SHEET.matches ? anchor : beside(anchor), tagBox(() => panelClose(anchor, pop), 'tag-head'),
+    { side:'right',cls:'tagpop',safe:true }));
   showGroup(pop.el);
   if (!PHONE_TAG_SHEET.matches) firstFocus(pop.el)?.focus();
 });
@@ -334,25 +403,27 @@ export function tagDock() {
   const ready = signal(false);
   loadTags().then(() => { ready.v = true; });
   const close = () => { dock(false); document.querySelector('.tag-open')?.focus(); };
-  return h('section.tagdock', { 'aria-label': t('タグ'), hidden: () => !docked.v }, () => (docked.v && ready.v ? untracked(() => tagBox(close, 'dock-close')) : null));
+  return h('section.tagdock', { 'aria-label': t('タグ'), hidden: () => !docked.v }, () => (docked.v && ready.v ? untracked(() => tagBox(close, 'dock-head')) : null));
 }
 
 const openHistory = panel((anchor) => {
+  ++panelRequest;
   const query = signal('');
   const seen = new Set();
   const all = [];
   for (const p of live()) if (p.prompt && !seen.has(p.prompt)) { seen.add(p.prompt); all.push(p); }
   const search = h('input.text', { type: 'search', placeholder: t('履歴を探す'), 'aria-label': t('履歴を探す'), oninput: (e) => { query.v = e.target.value.toLowerCase(); } });
-  const pop = popover(beside(anchor), h('div.histbox', h('div.tagbox-top', icon('search', 16), search),
+  const pop = ownPanel('history', popover(beside(anchor), h('div.histbox', panelHeader([icon('search', 16), search], () => panelClose(anchor, pop)),
     h('div.histlist', () => {
       const list = all.filter((p) => p.prompt.toLowerCase().includes(query.v)).slice(0, 80);
       return list.length ? list.map((p) => h('button', { type: 'button', onclick: () => { const was = values(); form.prompt.v = p.prompt; pop.close(); replaced(was, t('プロンプトを入れました')); } }, h('img', { src: `/thumb/${p.uid}`, loading: 'lazy', alt: '', style: { background: `#${p.color || '888'}` } }), h('span', p.prompt))) : h('p.none', t('まだありません'));
-    })), { side: 'right', cls: 'histpop' });
-  search.focus();
+    })), { side: 'right', cls: 'histpop', safe:true }), anchor);
+  if (!PHONE_TAG_SHEET.matches) search.focus();
 });
 
 // --- presets: the whole form under a name ---
 const openPresets = panel((anchor) => {
+  ++panelRequest;
   const write = (list) => api('/api/presets', { presets: list }).then((r) => { presets.v = r.presets; }).catch(failed);
   const save = async () => {
     pop.close();
@@ -361,11 +432,12 @@ const openPresets = panel((anchor) => {
     const { seed, ...params } = values();
     write([...presets.peek().filter((p) => p.name !== name), { name, params, cover: live()[0]?.uid || '' }]).then(() => toast(t('保存しました')));
   };
-  const pop = popover(beside(anchor), h('div.presetbox',
-    () => (presets.v.length ? presets.v.map((p) => h('div.preset',
+  const pop = ownPanel('preset', popover(beside(anchor), h('div.presetbox',
+    panelHeader(h('b', t('プリセット')), () => panelClose(anchor, pop), 'preset-head'),
+    h('div.preset-list', () => (presets.v.length ? presets.v.map((p) => h('div.preset',
       h('button.preset-main', { type: 'button', onclick: () => { const was = values(); fill(p.params, { seed: false }); pop.close(); replaced(was, t('「{x}」を読み込みました', { x: p.name })); } },
         p.cover && pictures.byId.has(p.cover) ? h('img', { src: `/thumb/${p.cover}`, alt: '' }) : h('span.noimg', icon('sliders')),
         h('span', h('b', p.name), h('small', `${p.params.width}×${p.params.height} ・ ${p.params.prompt.slice(0, 60) || t('プロンプトなし')}`))),
-      iconButton('trash', t('消す'), () => write(presets.peek().filter((x) => x !== p)), { class: 'ib tiny' }))) : h('p.none', t('よく使う設定に名前を付けて、いつでも呼び出せます'))),
-    h('div.actions', button('plus', t('いまの設定を保存'), save, { class: 'btn primary' }), button('undo', t('最初の状態に戻す'), () => { const was = values(); fill({ ...START, prompt: '' }); pop.close(); replaced(was, t('最初の状態に戻しました')); }))), { side: 'right', cls: 'presetpop' });
+      iconButton('trash', t('消す'), () => write(presets.peek().filter((x) => x !== p)), { class: 'ib tiny' }))) : h('p.none', t('よく使う設定に名前を付けて、いつでも呼び出せます')))),
+    h('div.actions', button('plus', t('いまの設定を保存'), save, { class: 'btn primary' }), button('undo', t('最初の状態に戻す'), () => { const was = values(); fill({ ...START, prompt: '' }); pop.close(); replaced(was, t('最初の状態に戻しました')); }))), { side: 'right', cls: 'presetpop', safe:true }), anchor);
 });
