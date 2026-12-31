@@ -268,15 +268,22 @@ function chosenList() {
 
 const tagGroup = signal('人物');
 const tagQuery = signal('');
-// Where there is room the tags have a column of their own: open at first in a wide window, closed in a middling one.
-const WIDE = matchMedia('(min-width: 1440px)');
-const MIDDLE = matchMedia('(min-width: 1181px)');
-const bandNow = () => (WIDE.matches ? 'wide' : MIDDLE.matches ? 'middle' : '');
-const band = signal(bandNow());
-for (const m of [WIDE, MIDDLE]) m.addEventListener('change', () => { band.v = bandNow(); });
-const dockOpen = { wide: signal(stored('tags.wide') ?? true), middle: signal(stored('tags.middle') ?? false) };
-const docked = computed(() => !!band.v && dockOpen[band.v].v);
-function dock(open) { const at = band.peek(); if (!dockOpen[at]) return; dockOpen[at].v = open; stored(`tags.${at}`, open); }
+// Keep a useful composer, tag panel and stage width. On ordinary laptop
+// windows (including with browser sidebars) tags stay in the overlay.
+const WIDE = matchMedia('(min-width: 1500px)');
+const band = signal(WIDE.matches ? 'wide' : '');
+const dockOpen = signal(stored('tags.wide') ?? true);
+const docked = computed(() => !!band.v && dockOpen.v);
+function dock(open) { if (!band.peek()) return; dockOpen.v=open;stored('tags.wide',open); }
+WIDE.addEventListener('change',()=>{
+  const focused=document.activeElement, inDock=!!focused?.closest('.tagdock'), overlay=document.querySelector('.tagpop:popover-open');
+  band.v=WIDE.matches?'wide':'';
+  if(WIDE.matches&&overlay){
+    const inOverlay=overlay.contains(focused);
+    overlay.hidePopover();dock(true);
+    requestAnimationFrame(()=>{if(inOverlay){const box=document.querySelector('.tagdock');showGroup(box);firstFocus(box)?.focus({preventScroll:true});}});
+  }else if(inDock&&!WIDE.matches)requestAnimationFrame(()=>document.querySelector('.tag-open')?.focus({preventScroll:true}));
+});
 
 export const openTags = async (anchor, group) => {
   await loadTags();
@@ -287,7 +294,7 @@ export const openTags = async (anchor, group) => {
   setTimeout(() => { const box = document.querySelector('.tagdock'); showGroup(box); firstFocus(box)?.focus(); });
 };
 // asked for what is chosen: its category, not the search
-const firstFocus = (box) => box?.querySelector(tagGroup.peek() === CHOSEN ? 'nav [aria-current="true"]' : 'input');
+const firstFocus = (box) => box?.querySelector(!tagQuery.peek().trim()&&tagGroup.peek() === CHOSEN ? 'nav [aria-current="true"]' : 'input');
 const showGroup = (box) => box?.querySelector('nav [aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 const beside = (anchor) => (innerWidth > 860 ? document.querySelector('.composer') : anchor);  // leaves the prompt in sight
 
@@ -298,14 +305,14 @@ function tagBox(close, closeClass) {
   const contains = (item) => (cached.get(item.tag) || words(item.tag)).every((part) => selected.v.has(part));
   const entry = (name, i, number) => {
     const count = computed(number);
-    return h('button', { type: 'button', 'aria-current': () => (!tagQuery.v && tab.v === i ? 'true' : 'false'),
-      onclick: () => { tagQuery.v = ''; tagGroup.v = name; } },
-    t(name), () => count.v ? h('span.tag-badge', count.v) : null);
+    return h('button', { type: 'button', title:t(name), 'aria-current': () => (!tagQuery.v.trim() && tab.v === i ? 'true' : 'false'),
+      onclick: () => { tagQuery.v = ''; tagGroup.v = name; if(results)results.scrollTop=0; } },
+    h('span.tag-category-label',t(name)), () => count.v ? h('span.tag-badge', count.v) : null);
   };
   const category = (group, i) => entry(group.name, i, () => group.list.filter(contains).length);
   let results = null;
   const chip = (item) => h('button.tagchip', { type: 'button', title: item.tag, 'aria-pressed': () => (contains(item) ? 'true' : 'false'), onclick: () => toggleTag(form.prompt, item.tag) }, h('b', lang === 'ja' && item.ja[0] ? item.ja[0] : item.tag), lang === 'ja' && item.ja[0] ? h('span', item.tag) : null);
-  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; } });
+  const search = h('input.text', { type: 'search', placeholder: t('タグを探す(日本語・英語)'), 'aria-label': t('タグを探す(日本語・英語)'), value: () => tagQuery.v, oninput: (e) => { tagQuery.v = e.target.value; if(results)results.scrollTop=0; } });
   return h('div.tagbox', h('div.tagbox-top', icon('search', 16), search,
     iconButton('x', t('閉じる'), close, { class: `ib ${closeClass}` })),
     h('div.tagbox-in', h('nav', entry(CHOSEN, -1, () => selected.v.size), tags.groups.map(category)),
@@ -325,7 +332,10 @@ function tagBox(close, closeClass) {
 // short, touch-first viewport as a sheet too, without opening the keyboard.
 const PHONE_TAG_SHEET = matchMedia('(max-width: 860px), (max-width: 1180px) and (max-height: 500px) and (pointer: coarse)');
 const showTags = panel((anchor) => {
-  const pop = popover(PHONE_TAG_SHEET.matches ? anchor : beside(anchor), tagBox(() => pop.close(), 'tag-close'), { side: 'right', cls: 'tagpop' });
+  const relocate=()=>{if(pop.el.matches(':popover-open'))pop.place();};
+  const pop = popover(PHONE_TAG_SHEET.matches ? anchor : beside(anchor), tagBox(() => pop.close(), 'tag-close'),
+    { side:'right',cls:'tagpop',onclose:()=>removeEventListener('resize',relocate) });
+  addEventListener('resize',relocate);
   showGroup(pop.el);
   if (!PHONE_TAG_SHEET.matches) firstFocus(pop.el)?.focus();
 });

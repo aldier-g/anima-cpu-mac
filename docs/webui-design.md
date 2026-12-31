@@ -10,6 +10,7 @@ Use the CSS `--ui-*` sizing variables rather than independent per-screen values.
 | Icons | 18px default | 20px default, 22px primary toolbar |
 | Spacing | 4 / 8 / 12 / 16px | same scale |
 
+- Tags: dock only at 1500px+ viewport width, with a 440–500px tag column and 168px category rail; smaller windows use the overlay. Keep category labels and badges on one line.
 - Generator: aspect pictograms align in a fixed-height track; labels align independently. Narrow widths wrap ratios; the width/height swap and seed controls keep independent touch targets.
 - Gallery: use displayed entries for layout, stable row height, clipped but visible controls only, and selected outlines painted in front of the artwork. In grouping mode, selection expands to eligible individual images; no action silently acts on unseen stack members. Keep selection cancel visible. Respect reduced motion and protect against accidental clicks during reflow.
 - Home and Viewer: share thumbnail geometry and grouping controls. Stack count and operation label sit outside the artwork. The front thumbnail has the same size regardless of group size. Preserve selection, scroll and zoom across explicit navigation; don't guess older ancestry. Keep progress independent of the currently viewed image.
