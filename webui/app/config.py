@@ -15,9 +15,14 @@ sys.path.insert(0, str(REPO / "tools"))  # convert_lora.py is shared with the co
 
 APPLE_SILICON = sys.platform == "darwin" and platform.machine() == "arm64"
 
+ANIMA_TURBO_MODEL = "anima-q4.gguf"
+KIRAZURI_TURBO_MODEL = "kirazuri-v4-turbo4-q4km.gguf"
+# These checkpoint layouts have been verified on the A18 Pro Metal path.
+METAL_PROFILE_MODELS = frozenset((ANIMA_TURBO_MODEL, KIRAZURI_TURBO_MODEL))
+
 DEFAULTS = {
     # engine
-    "model": "anima-q4.gguf",
+    "model": ANIMA_TURBO_MODEL,
     "decoder": "tae",           # tae: the tiny VAE (fast), vae: the full one
     "tiling": False,            # convert in tiles always; otherwise only where memory is short
     "threads": 0,               # 0: sd.cpp chooses (the physical cores)
@@ -136,6 +141,8 @@ class Config:
 
     def update(self, changes: dict) -> None:
         checked = {k: self._check(k, v) for k, v in changes.items()}
+        if "model" in checked and checked["model"] != self.values["model"] and checked["model"] not in self.models():
+            raise ValueError("model: file not installed")
         self.values.update(checked)
         write_json(self.data / "settings.json", {k: v for k, v in self.values.items() if v != DEFAULTS[k]})
 
@@ -149,8 +156,8 @@ class Config:
     def missing(self) -> list[str]:
         need = ["bin-lowmem/sd-server", "bin-lowmem/sd-cli", "qwen3-q4.gguf", "vae.safetensors", "taew.safetensors"]
         gone = [n for n in need if not (self.home / n).is_file()]
-        if not self.models():
-            gone.append("anima-q4.gguf")
+        if self["model"] not in self.models():
+            gone.append(self["model"])
         return gone
 
     @property

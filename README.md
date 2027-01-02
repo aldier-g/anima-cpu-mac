@@ -10,6 +10,7 @@
 - 832×1216・4＋1ステップ（元リポ公開条件に合わせた固定プロンプト）：37.83秒 → 37.95秒、VAE作業領域2223 → 392 MiB、4枚のPNG完全一致。[比較・再現手順](docs/macos-upstream-profile.md)
 - 実測済みのMacBook NeoのWebUIは、通常生成・LoRAとSnapRefで最適化を自動切り替え（[詳細](docs/macos.md#metal-optimization-profile)）。
 - **WebUI独自の改良**：スマホ向け操作、タグ検索・選択、LoRAカバー、RealESRGANによる4倍拡大（Apple Silicon）。[画面例と詳細](#このフォークのwebui改良)
+- **Kirazuri v4 Turbo（4ステップ）**：検証済みの手順でローカル変換し、Anima Turbo v1.1 と切り替えて使えます。[導入・測定結果](docs/kirazuri.md)（モデルの再配布なし）
 - 検証済み範囲、再現手順、LAN接続、留意事項は [macOS版ガイド](docs/macos.md) を参照
 
 [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) と [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) の派生です。元作者に感謝します。Mシリーズなど他のMac構成は未検証です。

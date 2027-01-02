@@ -10,6 +10,7 @@ Native ARM64 build with Metal GPU and an enhanced version of the upstream WebUI,
 - Fixed upstream settings profile (832×1216, 4+1 steps): 37.83 → 37.95 s, VAE workspace 2223 → 392 MiB, all four PNGs identical. [Comparison and reproduction](docs/macos-upstream-profile.md).
 - The WebUI selects an optimization profile for ordinary/LoRA vs SnapRef on the tested host ([details](docs/macos.md#metal-optimization-profile)).
 - **WebUI enhancements**: mobile controls, tag search and selection, LoRA covers, and RealESRGAN 4× upscaling (Apple Silicon). [Screenshots and details](#webui-enhancements-in-this-fork).
+- **Kirazuri v4 Turbo (4 steps)**: optional verified local GGUF conversion, selectable alongside Anima Turbo v1.1. [Setup and measurements](docs/kirazuri.md) (no weights distributed).
 - See the [macOS guide](docs/macos.md) for reproducible benchmarks, LAN setup, scope, and limitations.
 
 Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu), with thanks. Other Mac configurations remain unverified.

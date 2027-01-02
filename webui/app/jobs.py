@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import meta
-from .config import APPLE_SILICON, Config, version
+from .config import APPLE_SILICON, Config, METAL_PROFILE_MODELS, version
 from .engine import LOOK, Cancelled, Engine, EngineError, child_setup, mem_available, metal_profile
 from .httpd import log
 from .library import Library
@@ -445,7 +445,7 @@ class Queue:
         tiny = APPLE_SILICON and c["decoder"] == "tae" and os.environ.get("ANIMA_VAE_CPU") != "1"
         env = {**os.environ, **metal_profile(bool(p["ref"]), tiny, c["model"])}
         tested_shape = w <= 1824 and h <= 1824 and w * h <= 1248 * 1824
-        bounded = (tiny and c["model"] == "anima-q4.gguf" and tested_shape
+        bounded = (tiny and c["model"] in METAL_PROFILE_MODELS and tested_shape
                    and env.get("ANIMA_METAL_TAE_BANDS") == "1"
                    and env.get("SD_TAE_BAND_MB", "64") == "64"
                    and (not p["init"] or (w * h >= 512 * 512 and env.get("ANIMA_METAL_TAE_ENCODE_BANDS") == "1")))

@@ -207,8 +207,9 @@ export async function boot() {
   presets.v = s.presets;
 }
 export async function change(values) {
+  const recoveringModel = Object.hasOwn(values, "model") && server.peek()?.missing?.length;
   settings.v = { ...settings.peek(), ...values };
-  try { const r = await api('/api/settings', values); settings.v = r.settings; } catch (e) { failed(e); await boot(); }
+  try { const r = await api('/api/settings', values); settings.v = r.settings; if (recoveringModel) location.reload(); } catch (e) { failed(e); await boot(); }
 }
 
 // --- the form: what the next picture will be ---

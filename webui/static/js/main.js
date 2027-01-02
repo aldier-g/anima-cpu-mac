@@ -148,7 +148,10 @@ async function main() {
   const main_ = h('div.view.loading-images');
   app.replaceChildren(header(), main_, h('nav.tabs.bottom', tab('draw', t('描く'), '1'), tab('browse', t('見る'), '2')), dropping());
   document.body.append(messages());
-  if (server.v.missing.length) app.prepend(h('div.banner', t('足りないファイルがあります。ターミナルで install.sh を実行してから、読み直してください:'), ' ', h('code', server.v.missing.join(', '))));
+  if (server.v.missing.length) {
+    const recover = server.v.models.length && !server.v.models.includes(server.v.settings.model);
+    app.prepend(h('div.banner', t(recover ? '選択中のモデルがありません。設定で別のモデルを選んでください:' : '足りないファイルがあります。ターミナルで install.sh を実行してから、読み直してください:'), ' ', h('code', server.v.missing.join(', ')), recover ? button('gear', t('設定'), () => openSettings(1)) : null));
+  }
   effect(() => { // both views stay as they are while the other one is shown
     const v = view.v;
     if (!panes[v]) main_.append(panes[v] = make[v]());
