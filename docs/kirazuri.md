@@ -49,9 +49,9 @@ A separate local WebUI instance generated six distinct character-LoRA test image
 
 The Linux installer uses upstream **anima-lowmem-9** (commit `38c71b9`), with its own engine optimizations and optional Steppe model. It does not replace the separately pinned Mac Metal engine. The model choice is supported in the existing WebUI on Linux. Keep the existing Anima Turbo as fallback. No model weights are included in this repository.
 
-Tested on Ubuntu 24.04.5 under Windows WSL2, Ryzen 9 7900X with AVX-512, 15 GiB VM RAM total. The same conversion recipe independently produced 1,384,424,992 bytes, all 685 tensor shapes/types matching the same reference, SHA-256 `c509b9f5da53df9229cbd06c0ce452fefc5080150becbd6173144fac04807e2f`. This is not byte-identical to the Mac output. Linux x86_64/WSL2 only; native Windows is not verified.
+Tested on Ubuntu 24.04.5 under Windows WSL2, Ryzen 9 7900X with AVX-512, 15 GiB VM RAM total. The same conversion recipe independently produced 1,384,424,992 bytes, all 685 tensor shapes/types matching the same reference, SHA-256 `c509b9f5da53df9229cbd06c0ce452fefc5080150becbd6173144fac04807e2f`. This is not byte-identical to the Mac output. Tested only on this AVX-512 WSL2 configuration; non-AVX-512 CPUs, native Linux configurations other than WSL2 Ubuntu 24.04, and native Windows have not been independently tested. The upstream executable requires its Linux runtime dependencies, such as libgomp1.
 
-Actual CPU-only fresh CLI processes, 3 threads, same prompt/seed, CFG 1, Euler/beta, mmap and TAE. The 512² measurements each use three alternating trials; 832×1216 measurements are a single trial per condition:
+Actual CPU-only fresh CLI processes, 3 threads, same prompt/seed, CFG 1, Euler/beta, mmap and TAE. The 512² measurements each use three alternating trials; 832×1216 measurements are a single trial per condition. RSS (including file-backed pages) was sampled at 0.5 s intervals; it is not a minimum RAM requirement. The two 512² time ranges overlap (Anima 13.326–13.685 s, Kirazuri 12.823–15.224 s); no meaningful relative speed difference is established. The normal large-image mode used 416×608 and `--hires --hires-width 832 --hires-height 1216 --hires-sigmas 0.8,0.0` with no face redraw:
 
 | Condition | Anima Turbo v1.1 | Kirazuri Turbo |
 |---|---:|---:|
@@ -60,12 +60,13 @@ Actual CPU-only fresh CLI processes, 3 threads, same prompt/seed, CFG 1, Euler/b
 | 832×1216, normal two-pass (4+1 steps) | 30.05 s | 29.54 s |
 | 832×1216, Steppe fast (4 half-size steps, no face fix) | 15.65 s | 16.42 s |
 
-All ten images were valid. The fast route reduces time in this example, but it changes image details and is not an identical-pixel optimization. There is no low-RAM Muse compatibility or performance claim. The test WebUI also generated both models (512×512, 4 steps) with model switching at idle. The Steppe route is CLI-only in this fork for now; the existing WebUI generation modes remain unchanged.
+All ten images were valid. The fast route reduces time in this example, but it changes image details and is not an identical-pixel optimization. There is no low-RAM Muse compatibility or performance claim. The isolated Linux WebUI generated both models (512×512, four steps) with switching at idle. A follow-up with the final code also generated six valid PNGs: Kirazuri 832×1216 two-pass, a character LoRA, initial/repeated SnapRef (one cache file), img2img, and Anima fallback. Switching models while a job was active was rejected; all six output PNGs recorded engine baseline v1.6. Inpainting, the high-quality mode, and the full range of LoRAs and prompts are not revalidated. RealESRGAN 4× in this fork is Mac-only. Steppe remains CLI-only.
 
 Example, explicitly choosing CPU:
 
 ```sh
 cd "${ANIMA_HOME:-$HOME/anima}"
+mkdir -p outputs
 bin-lowmem/sd-cli --diffusion-model kirazuri-v4-turbo4-q4km.gguf \
   --llm qwen3-q4.gguf --vae vae.safetensors --taesd taew.safetensors \
   --backend cpu --mmap --attn-type flash --cfg-scale 1 \
@@ -74,4 +75,10 @@ bin-lowmem/sd-cli --diffusion-model kirazuri-v4-turbo4-q4km.gguf \
   -p "1girl, anime coloring, sitting at a cafe" -o outputs/kirazuri-fast.png
 ```
 
-The `--fast` example requires the Steppe model from the Linux installer. If it is missing, the engine falls back to normal mode; inspect the CLI output. No Steppe support is claimed for the current Mac engine. On the MacBook Neo, a separate CPU-only CLI check at 512×512, four steps, matched settings and three threads yielded 102.27 s (Anima) and 98.32 s (Kirazuri), both valid images (one run each). Metal remains the recommended Mac path.
+The `--fast` example requires the Steppe model from the Linux installer ([TensorForger/Steppe-Wan2.1, pinned model card and MIT license](https://huggingface.co/TensorForger/Steppe-Wan2.1/tree/8dab912655c383d835647f488aaba4bec45aefe1)). If it is missing, the engine falls back to normal mode; inspect the CLI output. No Steppe support is claimed for the current Mac engine. On the MacBook Neo, a separate CPU-only CLI check with the existing Mac binary (not the v1.6 Linux engine) at 512×512, four steps, mmap/flash, matched settings and three threads yielded 102.27 s (Anima) and 98.32 s (Kirazuri), both valid images (one run each). Metal remains the recommended Mac path.
+
+### Linux upgrade and rollback
+
+Stop the WebUI and wait for all generation/saving to finish before changing binaries. Back up your `ANIMA_HOME` settings, models and images. From the new checkout, run `bash install.sh` with the same `ANIMA_HOME`; the upstream installer replaces `bin-lowmem`, keeps existing matching model files, and downloads Steppe (about 39 MB). Check `"$ANIMA_HOME/bin-lowmem/sd-cli" --version` (set `ANIMA_HOME=${ANIMA_HOME:-$HOME/anima}` first): expected `anima-lowmem-9+` / `38c71b9`. The WebUI version uses the installed engine marker rather than assuming git pull upgraded the binary.
+
+For rollback, stop the WebUI and generation, use the previous fork commit [b9f46e5](https://github.com/aldier-g/anima-cpu-mac/tree/b9f46e5b5707782d5d651025a2cc9466cbc213f1)'s `install.sh` with the same `ANIMA_HOME`, and use that checkout to launch the WebUI. The pinned previous Linux engine is `anima-lowmem-7`. Keep the backup until the new setup works. Upstream installer cache pruning still applies; it is not a gallery deletion operation. In an isolated WSL2 installation, the v1.3 → v1.6 → v1.3 sequence completed with the expected binary tags; SHA-256 of five checkpoint/encoder/decoder files, a WebUI settings file and a preexisting PNG stayed identical on upgrade and rollback.

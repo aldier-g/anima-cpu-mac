@@ -49,15 +49,17 @@ _RANGES = {"threads": (0, 512), "nice": (0, 19), "keep_alive": (-1, 1440), "ram_
 _CHOICES = {"decoder": ("tae", "vae"), "format": ("png", "webp", "jpeg"), "preview": ("none", "proj", "tae")}
 
 
-def version() -> str:
-    """Report the platform-specific upstream engine baseline."""
+def version(home: Path) -> str:
+    """Version of the installed engine baseline, not the version offered by install.sh."""
     if APPLE_SILICON:
         return "1.3"  # The pinned Mac build is not the Linux v1.6 engine.
     try:
-        m = re.search(r"^VERSION=(\S+)", (REPO / "install.sh").read_text(encoding="utf-8"), re.M)
-        return m.group(1) if m else "?"
-    except OSError:
+        tag = (home / "bin-lowmem" / ".sd-tag").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError):
         return "?"
+    # v1.5.1 and v1.6 use the same lowmem-9 engine; this fork tracks v1.6.
+    return {"anima-lowmem-6": "1.2", "anima-lowmem-7": "1.3",
+            "anima-lowmem-8": "1.5", "anima-lowmem-9": "1.6"}.get(tag, "?")
 
 
 def write_json(path: Path, value) -> None:

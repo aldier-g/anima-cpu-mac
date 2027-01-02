@@ -62,7 +62,7 @@ class App:
         self.presets = cfg.read_json(self.config.data / "presets.json", [])
         self.server = Server(cfg.STATIC, token)
         self.zips: dict[str, list[str]] = {}
-        self.version = cfg.version()
+        self.version = cfg.version(self.config.home)
         self._watching = self._sampling = None
         self._routes()
 

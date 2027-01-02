@@ -56,10 +56,18 @@ SDCPP = ["diffusion_model.blocks.0.self_attn.q_proj.lora_down.weight", "diffusio
 
 class PlatformVersion(unittest.TestCase):
     def test_linux_and_mac_baselines_are_distinct(self):
-        with patch.object(config, "APPLE_SILICON", False):
-            self.assertEqual(config.version(), "1.6")
-        with patch.object(config, "APPLE_SILICON", True):
-            self.assertEqual(config.version(), "1.3")
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            marker = home / "bin-lowmem" / ".sd-tag"
+            marker.parent.mkdir()
+            with patch.object(config, "APPLE_SILICON", False):
+                self.assertEqual(config.version(home), "?")
+                for tag, expected in (("anima-lowmem-6", "1.2"), ("anima-lowmem-7", "1.3"),
+                                      ("anima-lowmem-8", "1.5"), ("anima-lowmem-9", "1.6"), ("unknown", "?")):
+                    marker.write_text(tag + "\n", encoding="utf-8")
+                    self.assertEqual(config.version(home), expected)
+            with patch.object(config, "APPLE_SILICON", True):
+                self.assertEqual(config.version(home), "1.3")
 
 
 class Folder(unittest.TestCase):
