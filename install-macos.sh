@@ -4,13 +4,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export ANIMA_HOME="${ANIMA_HOME:-$HOME/anima}"
 [[ "$(uname -s)" = Darwin && "$(uname -m)" = arm64 ]] || { echo "Requires Apple Silicon macOS" >&2; exit 1; }
-MODE=all; SNAPREF=0
+MODE=all; SNAPREF=0; STEPPE=0
 for arg in "$@"; do
   case "$arg" in
     --models-only) MODE=models ;;
     --build-only) MODE=build ;;
     --snapref) SNAPREF=1 ;;
-    *) echo "Usage: bash install-macos.sh [--models-only|--build-only] [--snapref]" >&2; exit 1 ;;
+    --steppe) STEPPE=1 ;;
+    *) echo "Usage: bash install-macos.sh [--models-only|--build-only] [--snapref] [--steppe]" >&2; exit 1 ;;
   esac
 done
 mkdir -p "$ANIMA_HOME" "$ANIMA_HOME/loras" "$ANIMA_HOME/outputs" "$ANIMA_HOME/webui"
@@ -51,6 +52,12 @@ if [[ "$SNAPREF" == 1 ]]; then
   IFS='|' read -r name size sha url <<'SNAPREF'
 snapref_v3.safetensors|763737160|bb386052eb97e8339c26711c05d297fbd5e7e555dedf29ab2f01542b62bbc655|https://huggingface.co/0ppxnhximxr/snapref-v3/resolve/main/snapref_v3.safetensors
 SNAPREF
+  fetch "$name" "$size" "$sha" "$url"
+fi
+if [[ "$STEPPE" == 1 ]]; then
+  IFS='|' read -r name size sha url <<'STEPPE_MODEL'
+steppe-wan21.safetensors|39064216|5fc67dd2515788637010f42bf5436152295a240cc9840c86bdc746fb1e61a779|https://huggingface.co/TensorForger/Steppe-Wan2.1/resolve/8dab912655c383d835647f488aaba4bec45aefe1/steppe_wan_2_1_20M_1step.safetensors
+STEPPE_MODEL
   fetch "$name" "$size" "$sha" "$url"
 fi
 printf 'Ready: %s\nStart with the same ANIMA_HOME: bash webui.sh\n' "$ANIMA_HOME"

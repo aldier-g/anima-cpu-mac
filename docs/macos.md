@@ -3,7 +3,7 @@
 This fork adds a native arm64 build of anima-cpu and the existing browser UI. The base is
 [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu), itself a fork of
 [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu). Thanks to both authors.
-The WebUI derives from the upstream v1.3 fork; the Mac engine is pinned to the tested v1.2 patch series plus the portable v1.3 loader improvement and custom Metal patches. The separate Linux installer now uses upstream v1.6 (anima-lowmem-9), which does not change the Mac engine, its tested optimization profile, or the Mac installer.
+The WebUI derives from the upstream v1.3 fork. The current native build ports the existing Mac optimizations to the upstream v1.6 engine source (anima-lowmem-9). The Linux installer remains separate. Previously installed Mac binaries retain their old engine version until rebuilt.
 
 ## Installation
 
@@ -23,7 +23,9 @@ If CMake is not on PATH, set `CMAKE_BIN` to the executable. For a different data
 directory, set `ANIMA_HOME` for both installation and launch. Use
 `bash install-macos.sh --build-only` to rebuild without model downloads, or
 `--models-only` to verify/download just the models. `--snapref` downloads the optional
-reference adapter (CLI and localhost WebUI generation verified).
+reference adapter (CLI and localhost WebUI generation verified). The additional
+`--steppe` option downloads the pinned 39 MB Steppe model; otherwise it is not downloaded.
+Use the same `ANIMA_HOME` as the existing installation. Neither option replaces existing matching files or user settings.
 
 Stop the WebUI before reinstalling binaries. The installer verifies SHA-256 for every model, retains existing mismatching files rather than
 overwriting them, and preserves previous binaries during an engine upgrade. Model weights and
@@ -33,6 +35,34 @@ apply. The code retains the upstream license notices.
 The native build includes pinned libwebp (for WebUI thumbnails and WebP output) and excludes WebM and the C++ server's bundled frontend. PNG and WebP are available; the Python WebUI needs no third-party Python packages.
 On a fresh installation the Linux-specific resource monitor is disabled, CPU threads are set to
 four, and models unload when the queue becomes idle. Existing user setting files are preserved.
+
+## Optional Steppe CLI test
+
+After stopping generation and the WebUI, rebuild with `bash install-macos.sh --build-only`
+and download the model with `bash install-macos.sh --models-only --steppe`.
+Choose a new output filename and run from the model directory:
+
+```sh
+cd "${ANIMA_HOME:-$HOME/anima}"
+bin-lowmem/sd-cli --diffusion-model anima-q4.gguf \
+  --llm qwen3-q4.gguf --vae vae.safetensors --taesd taew.safetensors \
+  --backend MTL0 --mmap --attn-type flash --cfg-scale 1 --sampling-method euler \
+  --scheduler beta --steps 4 -t 3 -W 832 -H 1216 --fast --no-face-fix \
+  -s 42 -p "1girl, anime coloring, sitting at a cafe" -o outputs/steppe-test.png
+```
+
+Only the 832×1216 four-step fast path without face fix has been verified initially
+on Metal; other resolutions, high-quality mode, face fix and other hardware are
+not validated. Fast mode changes image details. Inspect the CLI output for the
+Steppe path rather than assuming it ran: if the optional model is missing, the
+engine may fall back to normal generation. No Steppe mode is added to the WebUI.
+The model is subject to the [original MIT license and model card](https://huggingface.co/TensorForger/Steppe-Wan2.1/tree/8dab912655c383d835647f488aaba4bec45aefe1).
+The build installs the upstream Steppe and LFFD third-party license notices.
+
+For rollback, stop the WebUI and generation, retain the failed `bin-lowmem`
+directory separately and restore the previous `bin-lowmem.backup.*` directory
+created by the build script. The WebUI reports the version from the installed
+binary directory markers, not just the checkout.
 
 ## Memory and process safety
 
@@ -85,8 +115,10 @@ to the public Internet or share the token. The address above is an example, not 
 ## What changed
 
 - Stable-diffusion.cpp built natively as arm64 with Metal. Pinned engine commit
-  `c449be7456c99cf9799ea38de7a3931758d34505` and ggml
-  `5db9ef67837ac4595b7d1470ef8070bf6c69b0f3`, with the eight original patches.
+  `38c71b9c8664349479c1d4187e51ae44b9a0d07d` and ggml
+  `5db9ef67837ac4595b7d1470ef8070bf6c69b0f3`. The common engine patches are already
+  upstream; the native build applies the combined Mac-specific engine patch and
+  seven ggml patches, including the ARM stubs from the fast ggml patch.
 - Safetensors offsets may not satisfy the GPU buffer's advertised alignment. The mmap loader
   now falls back to copying just those misaligned tensors into normally allocated buffers.
   This fixed corrupted TAE images on Metal while keeping the diffusion/text weights mapped.

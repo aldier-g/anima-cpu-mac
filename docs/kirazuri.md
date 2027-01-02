@@ -47,7 +47,7 @@ A separate local WebUI instance generated six distinct character-LoRA test image
 
 ## Linux x86_64 CPU compatibility (upstream v1.6)
 
-The Linux installer uses upstream **anima-lowmem-9** (commit `38c71b9`), with its own engine optimizations and optional Steppe model. It does not replace the separately pinned Mac Metal engine. The model choice is supported in the existing WebUI on Linux. Keep the existing Anima Turbo as fallback. No model weights are included in this repository.
+The Linux installer uses upstream **anima-lowmem-9** (commit `38c71b9`), with its own engine optimizations and optional Steppe model. A separate native build now ports the Mac Metal optimizations to the same source revision; it must be rebuilt independently. The model choice is supported in the existing WebUI on Linux. Keep the existing Anima Turbo as fallback. No model weights are included in this repository.
 
 Tested on Ubuntu 24.04.5 under Windows WSL2, Ryzen 9 7900X with AVX-512, 15 GiB VM RAM total. The same conversion recipe independently produced 1,384,424,992 bytes, all 685 tensor shapes/types matching the same reference, SHA-256 `c509b9f5da53df9229cbd06c0ce452fefc5080150becbd6173144fac04807e2f`. This is not byte-identical to the Mac output. Tested only on this AVX-512 WSL2 configuration; non-AVX-512 CPUs, native Linux configurations other than WSL2 Ubuntu 24.04, and native Windows have not been independently tested. The upstream executable requires its Linux runtime dependencies, such as libgomp1.
 
@@ -75,7 +75,7 @@ bin-lowmem/sd-cli --diffusion-model kirazuri-v4-turbo4-q4km.gguf \
   -p "1girl, anime coloring, sitting at a cafe" -o outputs/kirazuri-fast.png
 ```
 
-The `--fast` example requires the Steppe model from the Linux installer ([TensorForger/Steppe-Wan2.1, pinned model card and MIT license](https://huggingface.co/TensorForger/Steppe-Wan2.1/tree/8dab912655c383d835647f488aaba4bec45aefe1)). If it is missing, the engine falls back to normal mode; inspect the CLI output. No Steppe support is claimed for the current Mac engine. On the MacBook Neo, a separate CPU-only CLI check with the existing Mac binary (not the v1.6 Linux engine) at 512×512, four steps, mmap/flash, matched settings and three threads yielded 102.27 s (Anima) and 98.32 s (Kirazuri), both valid images (one run each). Metal remains the recommended Mac path.
+The `--fast` example requires the Steppe model from the Linux installer ([TensorForger/Steppe-Wan2.1, pinned model card and MIT license](https://huggingface.co/TensorForger/Steppe-Wan2.1/tree/8dab912655c383d835647f488aaba4bec45aefe1)). If it is missing, the engine falls back to normal mode; inspect the CLI output. The separately rebuilt Mac Metal engine also supports the CLI fast path; see [Mac instructions and limitations](macos.md#optional-steppe-cli-test). On the MacBook Neo, a separate CPU-only CLI check with the existing Mac binary (not the v1.6 Linux engine) at 512×512, four steps, mmap/flash, matched settings and three threads yielded 102.27 s (Anima) and 98.32 s (Kirazuri), both valid images (one run each). Metal remains the recommended Mac path.
 
 ### Linux upgrade and rollback
 

@@ -1,0 +1,800 @@
+diff --git a/src/model/diffusion/anima.hpp b/src/model/diffusion/anima.hpp
+index 96ae2a8..1c4ec12 100644
+--- a/src/model/diffusion/anima.hpp
++++ b/src/model/diffusion/anima.hpp
+@@ -8,6 +8,7 @@
+ #include <utility>
+ #include <vector>
+ #include "core/pe_cache.h"
++#include "weights/residency.h"
+ #include "model/diffusion/anima_lowmem.hpp"
+ 
+ #include "model/common/block.hpp"
+@@ -1021,6 +1022,29 @@ namespace Anima {
+                 size_t mapped = 0;
+                 for (const auto& [n, f] : snapref_files_) mapped += f->bytes();
+                 lowmem_.after_prepare(params, int(config.num_layers), mapped);
++#ifdef __APPLE__
++                const char* phase_flag = std::getenv("ANIMA_METAL_PHASE_MMAP");
++                if (phase_flag && std::string(phase_flag) == "1" && sd_backend_is(runtime_backend, "MTL") &&
++                    snapref_files_.empty()) {
++                    if (auto manager = residency_manager.lock()) {
++                        std::vector<ggml_tensor*> once;
++                        for (const auto& [name, tensor] : params) {
++                            if (name.find("llm_adapter") != std::string::npos || name.find("t_embedder") != std::string::npos ||
++                                name.find("t_embedding_norm") != std::string::npos ||
++                                name.find("adaln_modulation") != std::string::npos)
++                                once.push_back(tensor);
++                        }
++                        const auto device = ggml_backend_get_device(runtime_backend);
++                        size_t free_before = 0, free_after = 0, total = 0;
++                        ggml_backend_dev_memory(device, &free_before, &total);
++                        size_t released = manager->residency().release_anima_once(once, runtime_backend);
++                        ggml_backend_dev_memory(device, &free_after, &total);
++                        LOG_INFO("Anima Metal once weights released %.2f MiB; device used %.2f -> %.2f MiB",
++                                 released / 1048576.0, (total - std::min(total, free_before)) / 1048576.0,
++                                 (total - std::min(total, free_after)) / 1048576.0);
++                    }
++                }
++#endif
+             }
+             return true;
+         }
+diff --git a/src/model/diffusion/anima_snapref.hpp b/src/model/diffusion/anima_snapref.hpp
+index 92c81e6..6a16aac 100644
+--- a/src/model/diffusion/anima_snapref.hpp
++++ b/src/model/diffusion/anima_snapref.hpp
+@@ -29,13 +29,15 @@
+ #include <thread>
+ #include <vector>
+ 
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+ #include <fcntl.h>
+ #include <sys/mman.h>
+ #include <sys/stat.h>
++#include <unistd.h>
++#endif
++#if defined(__linux__)
+ #include <sys/vfs.h>
+ #include <linux/magic.h>
+-#include <unistd.h>
+ #endif
+ 
+ #include "ggml-backend.h"
+@@ -113,7 +115,7 @@ namespace Anima {
+         ~SnapRefFile() {
+             if (buffer_) ggml_backend_buffer_free(buffer_);
+             if (ctx_) ggml_free(ctx_);
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             if (map_) munmap(map_, size_);
+             if (!temporary_.empty()) remove(temporary_.c_str());
+ #endif
+@@ -128,7 +130,7 @@ namespace Anima {
+ 
+         bool open(const std::string& path, const std::string& id, const std::string& name, int layers, int64_t dim, int64_t len,
+                   std::map<std::string, ggml_tensor*>& out) {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             const size_t part = size_t(dim * len) * sizeof(ggml_fp16_t);
+             const size_t want = HEADER + part * 2 * size_t(layers);
+             const int fd      = ::open(path.c_str(), O_RDONLY);
+@@ -243,7 +245,7 @@ namespace Anima {
+         // Written under another name first, so that an interrupted run never leaves a broken file.
+         template <typename Get>
+         static bool save(const std::string& path, const std::string& id, int layers, int64_t dim, int64_t len, Get get) {
+-#if defined(__linux__)
++#if defined(__linux__) || defined(__APPLE__)
+             const std::string tmp = path + ".tmp" + std::to_string(getpid());
+             FILE* f               = fopen(tmp.c_str(), "wb");
+             if (!f) return false;
+diff --git a/src/model/upscaler/esrgan.hpp b/src/model/upscaler/esrgan.hpp
+index d132f4f..e4cffe9 100644
+--- a/src/model/upscaler/esrgan.hpp
++++ b/src/model/upscaler/esrgan.hpp
+@@ -2,6 +2,7 @@
+ #define __SD_MODEL_UPSCALER_ESRGAN_HPP__
+ 
+ #include <algorithm>
++#include <cstdlib>
+ #include <map>
+ #include <string>
+ #include <utility>
+@@ -187,6 +188,51 @@ public:
+         return ggml_leaky_relu(ctx->ggml_ctx, x, 0.2f, true);
+     }
+ 
++    // The final 2x stage has three 3x3 convolutions: an output row reaches at
++    // most three rows on either side, so two pre-upscale rows are enough halo.
++    // Keep the full tile's coordinates, crop only interior results, and leave
++    // the outer ESRGAN tile blending unchanged.
++    ggml_tensor* banded_x4_final(GGMLRunnerContext* ctx, ggml_tensor* x,
++                                  const std::shared_ptr<Conv2d>& up,
++                                  const std::shared_ptr<Conv2d>& hr,
++                                  const std::shared_ptr<Conv2d>& last) {
++        const char* value = std::getenv("ANIMA_METAL_ESRGAN_BAND_MB");
++        if (!value || !sd_backend_is(ctx->backend, "MTL") || ctx->conv2d_direct_enabled ||
++            ctx->circular_x_enabled || ctx->circular_y_enabled || ctx->weight_adapter ||
++            (ctx->conv_scale > 0.f && ctx->conv_scale != 1.f) ||
++            config.scale != 4 || config.num_block != 6 || config.num_feat != 64 ||
++            config.num_grow_ch != 32 || config.num_in_ch != 3 || config.num_out_ch != 3 ||
++            x->type != GGML_TYPE_F32 || x->ne[2] != 64 ||
++            x->ne[3] != 1 || x->ne[0] <= 0 || x->ne[0] > 512 ||
++            x->ne[1] <= 0 || x->ne[1] > 512)
++            return nullptr;
++        char* end = nullptr;
++        const long mb = std::strtol(value, &end, 10);
++        if (end == value || *end || mb < 64 || mb > 256)
++            return nullptr;
++        constexpr int64_t halo = 2;
++        const int64_t bytes_per_row = 9 * x->ne[2] * (2 * x->ne[0]) * 2 * 2;
++        const int64_t band = std::max<int64_t>(16, (int64_t(mb) << 20) / bytes_per_row - 2 * halo);
++        const int64_t H = x->ne[1];
++        if (H <= band + 2 * halo)
++            return nullptr;
++        const int64_t n = (H + band - 1) / band;
++        std::vector<ggml_tensor*> outs;
++        for (int64_t i = 0; i < n; ++i) {
++            const int64_t y0 = H * i / n, y1 = H * (i + 1) / n;
++            const int64_t a = std::max<int64_t>(0, y0 - halo), b = std::min(H, y1 + halo);
++            auto part = ggml_ext_slice(ctx, x, 1, a, b);
++            auto y = ggml_upscale(ctx->ggml_ctx, part, 2, GGML_SCALE_MODE_NEAREST);
++            y = lrelu(ctx, up->forward(ctx, y));
++            y = lrelu(ctx, hr->forward(ctx, y));
++            y = last->forward(ctx, y);
++            outs.push_back(ggml_ext_slice(ctx, y, 1, (y0 - a) * 2, (y1 - a) * 2));
++        }
++        LOG_VERBOSE("ESRGAN Metal final stage: %lld bands, %ld MiB im2col target",
++                    (long long)n, mb);
++        return ggml_ext_vec_concat(ctx, outs, 1);
++    }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* x) {
+         // x: [n, num_in_ch, h, w]
+         // return: [n, num_out_ch, h*scale, w*scale]
+@@ -215,6 +261,10 @@ public:
+             sd::ggml_graph_cut::mark_graph_cut(feat, "esrgan.up1", "feat");
+             if (config.scale == 4) {
+                 auto conv_up2 = std::dynamic_pointer_cast<Conv2d>(blocks["conv_up2"]);
++                if (auto* banded = banded_x4_final(ctx, feat, conv_up2, conv_hr, conv_last)) {
++                    sd::ggml_graph_cut::mark_graph_cut(banded, "esrgan.final", "out");
++                    return banded;
++                }
+                 feat          = lrelu(ctx, conv_up2->forward(ctx, ggml_upscale(ctx->ggml_ctx, feat, 2, GGML_SCALE_MODE_NEAREST)));
+                 sd::ggml_graph_cut::mark_graph_cut(feat, "esrgan.up2", "feat");
+             }
+diff --git a/src/model/vae/tae.hpp b/src/model/vae/tae.hpp
+index c55bb8f..6bf8fa0 100644
+--- a/src/model/vae/tae.hpp
++++ b/src/model/vae/tae.hpp
+@@ -383,6 +383,68 @@ inline ggml_tensor* unpatchify(GGMLRunnerContext* runner_ctx, ggml_tensor* x, in
+     return x;
+ }
+ 
++// On the CPU the decoder works on bands of rows, so that only one band's convolution buffers exist at a time. Each band
++// takes the few rows around it that its convolutions reach, and only the rows that saw all their neighbours are kept:
++// the result is that of the whole picture. SD_TAE_BAND_MB sets the size of a band's largest buffer (0: no bands).
++struct TAEBands {
++    static int64_t budget() {
++        static const int64_t bytes = [] {
++            const char* e = std::getenv("SD_TAE_BAND_MB");
++            // where convolutions run without that buffer (src/core/cpu/conv_block.cpp) higher bands take no more memory
++            return int64_t(e != nullptr ? std::max(0, std::atoi(e)) : sd_ggml_has_conv_block() ? 256 : 64) << 20;
++        }();
++        return bytes;
++    }
++
++    static bool enabled(GGMLRunnerContext* ctx, bool metal_allowed = false) {
++        const char* metal_bands = std::getenv("ANIMA_METAL_TAE_BANDS");
++        const bool opt_in_metal = metal_allowed && budget() >= (int64_t(64) << 20) && metal_bands != nullptr && std::string(metal_bands) == "1" &&
++                                  sd_backend_is(ctx->backend, "MTL");
++        return budget() > 0 && (sd_backend_is_cpu(ctx->backend) || opt_in_metal) && !ctx->circular_y_enabled;
++    }
++
++    // rows per band when a row of the input costs bytes_per_row in the largest buffer
++    static int64_t rows(GGMLRunnerContext* ctx, int64_t bytes_per_row, int halo, bool metal_allowed = false) {
++        if (!enabled(ctx, metal_allowed)) return 0;
++        return std::max<int64_t>(4 * halo, budget() / std::max<int64_t>(1, bytes_per_row));
++    }
++
++    // fn: rows [a, b) of the inputs -> their rows * scale of the output; halo: input rows it reaches on each side
++    // an input that is nullptr stands for zeros of the shape of the first one
++    template <typename F>
++    static ggml_tensor* run(GGMLRunnerContext* ctx, const std::vector<ggml_tensor*>& in, int64_t band, int halo, int scale, F&& fn) {
++        const int64_t H = in[0]->ne[1];
++        auto fill       = [&](std::vector<ggml_tensor*> part) {
++            for (auto*& t : part) {
++                if (t == nullptr) t = ggml_ext_zeros(ctx, part[0]->ne[0], part[0]->ne[1], part[0]->ne[2], part[0]->ne[3]);
++            }
++            return part;
++        };
++        if (band <= 0 || H <= band + 2 * halo) return fn(fill(in));
++        const int64_t n = (H + band - 1) / band;
++        std::vector<ggml_tensor*> outs;
++        for (int64_t i = 0; i < n; i++) {
++            const int64_t y0 = H * i / n, y1 = H * (i + 1) / n;
++            const int64_t a = std::max<int64_t>(0, y0 - halo), b = std::min(H, y1 + halo);
++            std::vector<ggml_tensor*> part;
++            for (auto* t : in) part.push_back(t ? ggml_ext_slice(ctx, t, 1, a, b, false) : nullptr);
++            outs.push_back(ggml_ext_slice(ctx, fn(fill(part)), 1, (y0 - a) * scale, (y1 - a) * scale, false));
++        }
++        return ggml_ext_vec_concat(ctx, outs, 1);
++    }
++
++    // A MemBlock, one frame at a time: fewer, higher bands for the same buffer. past is the frame before the first one of x
++    // (nullptr: zeros); the later frames read the one before them in x.
++    template <typename F>
++    static ggml_tensor* run_frames(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* past, int64_t band, int halo, F&& fn) {
++        std::vector<ggml_tensor*> outs;
++        for (int64_t t = 0; t < x->ne[3]; t++) {
++            outs.push_back(run(ctx, {ggml_ext_slice(ctx, x, 3, t, t + 1, false), t ? ggml_ext_slice(ctx, x, 3, t - 1, t, false) : past}, band, halo, 1, fn));
++        }
++        return ggml_ext_vec_concat(ctx, outs, 3);
++    }
++};
++
+ class TinyVideoEncoder : public UnaryBlock {
+     int in_channels = 3;
+     int hidden      = 64;
+@@ -450,25 +512,130 @@ public:
+         return std::dynamic_pointer_cast<Conv2d>(blocks[std::to_string(index)])->forward(ctx, ggml_ext_vec_concat(ctx, frames, 3));
+     }
+ 
++    // Only TAEHV's single-frame Anima entry point can select this experiment.
++    ggml_tensor* forward_image_banded(GGMLRunnerContext* ctx, ggml_tensor* z) {
++        return forward_impl(ctx, z, image_bands_allowed(ctx, z, t_downscale));
++    }
++
++    // Before padding a single still image to four identical frames, compute
++    // the first spatial stem and one identical temporal pair per band.
++    // Keep the identical downsampled frame once and feed both temporal
++    // inputs explicitly to the first MemBlock.
++    // Keep the original temporal pool and all of its weight arithmetic.
++    ggml_tensor* try_forward_image_stem_once(GGMLRunnerContext* ctx, ggml_tensor* z) {
++        const char* flag = std::getenv("ANIMA_METAL_TAE_STEM_ONCE");
++        const auto it = blocks.find("2");
++        const auto first_pool = it == blocks.end() ? nullptr : std::dynamic_pointer_cast<TPool>(it->second);
++        if (!flag || std::string(flag) != "1" || !image_bands_allowed(ctx, z, 1) ||
++            !ggml_is_contiguous(z) || num_layers < 1 || num_blocks < 1 || !first_pool || first_pool->get_stride() != 2) {
++            return nullptr;
++        }
++        LOG_INFO("Anima Metal TAE encoder stem-once enabled");
++        // Materialize a contiguous copy before slicing bands, without
++        // replicating the input frame. Direct input views gave a larger
++        // measured process footprint on the A18 Pro.
++        z = ggml_cont(ctx->ggml_ctx, z);
++        return forward_impl(ctx, z, true, true);
++    }
++
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
++        return forward_impl(ctx, z, false);
++    }
++
++private:
++    bool image_bands_allowed(GGMLRunnerContext* ctx, ggml_tensor* z, int64_t frames) {
++        const char* flag = std::getenv("ANIMA_METAL_TAE_ENCODE_BANDS");
++        return flag && std::string(flag) == "1" &&
++                             TAEBands::budget() >= (int64_t(64) << 20) &&
++                             sd_backend_is(ctx->backend, "MTL") && !ctx->conv2d_direct_enabled &&
++                             !ctx->circular_x_enabled && !ctx->circular_y_enabled &&
++                             !ctx->weight_adapter && !(ctx->conv_scale > 0.f && ctx->conv_scale != 1.f) &&
++                             patch_size == 1 && z->type == GGML_TYPE_F32 && z->ne[2] == 3 &&
++                             z->ne[3] == frames && t_downscale == 4 &&
++                             z->ne[0] > 0 && z->ne[1] > 0 && z->ne[0] % 16 == 0 &&
++                             z->ne[1] % 16 == 0 && z->ne[0] <= 1824 && z->ne[1] <= 1824 &&
++                             z->ne[0] * z->ne[1] >= 512 * 512 &&
++                             z->ne[0] * z->ne[1] <= 1248 * 1824;
++    }
++
++    ggml_tensor* forward_impl(GGMLRunnerContext* ctx, ggml_tensor* z, bool banded, bool stem_once = false) {
+         auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["0"]);
+ 
+         if (patch_size > 1) {
+             z = patchify(ctx, z, patch_size, 1);
+         }
+ 
+-        auto h = first_conv->forward(ctx, z);
+-        h      = ggml_relu_inplace(ctx->ggml_ctx, h);
++        auto stem = [&](ggml_tensor* x) {
++            return ggml_relu_inplace(ctx->ggml_ctx, first_conv->forward(ctx, x));
++        };
++        auto h = banded ? z : stem(z);
+ 
+         int index = 2;
+         for (int i = 0; i < num_layers; i++) {
+             auto pool = std::dynamic_pointer_cast<UnaryBlock>(blocks[std::to_string(index++)]);
+             auto conv = std::dynamic_pointer_cast<UnaryBlock>(blocks[std::to_string(index++)]);
+ 
+-            h = pool->forward(ctx, h);
+-            h = conv->forward(ctx, h);
++            if (banded && i == 0) {
++                auto first_stage = [&](ggml_tensor* x) {
++                    auto y = stem(x);
++                    if (stem_once) {
++                        // Two identical stem frames form one TPool input pair.
++                        // Use the original conv weights and accumulation, but
++                        // compute only one pair, not two identical pairs.
++                        y = ggml_repeat_4d(ctx->ggml_ctx, y, y->ne[0], y->ne[1], y->ne[2], 2);
++                    }
++                    return conv->forward(ctx, pool->forward(ctx, y));
++                };
++                // Two 3x3 convolutions (stem and stride-2 downsample) reach
++                // two input rows. Work in output-row coordinates to preserve
++                // the stride phase. TPool only mixes temporal channels.
++                const int64_t H = h->ne[1] / 2;
++                const int64_t per_row = 2 * h->ne[0] * (hidden * t_downscale * 4 + hidden * 2 * 4 + 9 * 3 * 2 * t_downscale);
++                const int64_t band = std::max<int64_t>(32, TAEBands::budget() / per_row - 2);
++                const int64_t n = (H + band - 1) / band;
++                if (n == 1) {
++                    h = first_stage(h);
++                } else {
++                    std::vector<ggml_tensor*> outs;
++                    for (int64_t k = 0; k < n; ++k) {
++                        const int64_t y0 = H * k / n, y1 = H * (k + 1) / n;
++                        const int64_t a = std::max<int64_t>(0, y0 - 1), b = std::min(H, y1 + 1);
++                        auto x = ggml_ext_slice(ctx, h, 1, 2 * a, 2 * b);
++                        auto y = first_stage(x);
++                        outs.push_back(ggml_ext_slice(ctx, y, 1, y0 - a, y1 - a));
++                    }
++                    h = ggml_ext_vec_concat(ctx, outs, 1);
++                    LOG_INFO("Anima Metal TAE encoder stem: %lld bands", (long long)n);
++                }
++            } else {
++                h = pool->forward(ctx, h);
++                h = conv->forward(ctx, h);
++            }
+             for (int j = 0; j < num_blocks; j++) {
+                 auto block = std::dynamic_pointer_cast<MemBlock>(blocks[std::to_string(index++)]);
++                if (banded) {
++                    // Same temporal predecessor as the ordinary left-padded
++                    // MemBlock; split each frame only in spatial rows.
++                    const int64_t cost = 9 * 2 * h->ne[2] * h->ne[0] * 2;
++                    const int64_t band = std::max<int64_t>(12, TAEBands::budget() / std::max<int64_t>(1, cost) - 6);
++                    auto forward_block = [&](const std::vector<ggml_tensor*>& in) {
++                        return block->forward(ctx, in[0], in[1]);
++                    };
++                    if (stem_once && i == 0 && j == 0) {
++                        // Two identical downsampled inputs need two different
++                        // MemBlock computations: past=zero for frame 0 and
++                        // past=the original frame for frame 1. Share the
++                        // read-only input, but never share the outputs.
++                        GGML_ASSERT(h->ne[3] == 1);
++                        auto first = TAEBands::run(ctx, {h, nullptr}, band, 3, 1, forward_block);
++                        auto second = TAEBands::run(ctx, {h, h}, band, 3, 1, forward_block);
++                        h = ggml_concat(ctx->ggml_ctx, first, second, 3);
++                        GGML_ASSERT(h->ne[3] == 2);
++                    } else {
++                        h = TAEBands::run_frames(ctx, h, nullptr, band, 3, forward_block);
++                    }
++                    continue;
++                }
+                 auto mem   = ggml_ext_pad_ext(ctx, h, 0, 0, 0, 0, 0, 0, 1, 0);
+                 mem        = ggml_view_4d(ctx->ggml_ctx, mem, h->ne[0], h->ne[1], h->ne[2], h->ne[3], h->nb[1], h->nb[2], h->nb[3], 0);
+                 h          = block->forward(ctx, h, mem);
+@@ -480,65 +647,6 @@ public:
+     }
+ };
+ 
+-// On the CPU the decoder works on bands of rows, so that only one band's convolution buffers exist at a time. Each band
+-// takes the few rows around it that its convolutions reach, and only the rows that saw all their neighbours are kept:
+-// the result is that of the whole picture. SD_TAE_BAND_MB sets the size of a band's largest buffer (0: no bands).
+-struct TAEBands {
+-    static int64_t budget() {
+-        static const int64_t bytes = [] {
+-            const char* e = std::getenv("SD_TAE_BAND_MB");
+-            // where convolutions run without that buffer (src/core/cpu/conv_block.cpp) higher bands take no more memory
+-            return int64_t(e != nullptr ? std::max(0, std::atoi(e)) : sd_ggml_has_conv_block() ? 256 : 64) << 20;
+-        }();
+-        return bytes;
+-    }
+-
+-    static bool enabled(GGMLRunnerContext* ctx) {
+-        return budget() > 0 && sd_backend_is_cpu(ctx->backend) && !ctx->circular_y_enabled;
+-    }
+-
+-    // rows per band when a row of the input costs bytes_per_row in the largest buffer
+-    static int64_t rows(GGMLRunnerContext* ctx, int64_t bytes_per_row, int halo) {
+-        if (!enabled(ctx)) return 0;
+-        return std::max<int64_t>(4 * halo, budget() / std::max<int64_t>(1, bytes_per_row));
+-    }
+-
+-    // fn: rows [a, b) of the inputs -> their rows * scale of the output; halo: input rows it reaches on each side
+-    // an input that is nullptr stands for zeros of the shape of the first one
+-    template <typename F>
+-    static ggml_tensor* run(GGMLRunnerContext* ctx, const std::vector<ggml_tensor*>& in, int64_t band, int halo, int scale, F&& fn) {
+-        const int64_t H = in[0]->ne[1];
+-        auto fill       = [&](std::vector<ggml_tensor*> part) {
+-            for (auto*& t : part) {
+-                if (t == nullptr) t = ggml_ext_zeros(ctx, part[0]->ne[0], part[0]->ne[1], part[0]->ne[2], part[0]->ne[3]);
+-            }
+-            return part;
+-        };
+-        if (band <= 0 || H <= band + 2 * halo) return fn(fill(in));
+-        const int64_t n = (H + band - 1) / band;
+-        std::vector<ggml_tensor*> outs;
+-        for (int64_t i = 0; i < n; i++) {
+-            const int64_t y0 = H * i / n, y1 = H * (i + 1) / n;
+-            const int64_t a = std::max<int64_t>(0, y0 - halo), b = std::min(H, y1 + halo);
+-            std::vector<ggml_tensor*> part;
+-            for (auto* t : in) part.push_back(t ? ggml_ext_slice(ctx, t, 1, a, b, false) : nullptr);
+-            outs.push_back(ggml_ext_slice(ctx, fn(fill(part)), 1, (y0 - a) * scale, (y1 - a) * scale, false));
+-        }
+-        return ggml_ext_vec_concat(ctx, outs, 1);
+-    }
+-
+-    // A MemBlock, one frame at a time: fewer, higher bands for the same buffer. past is the frame before the first one of x
+-    // (nullptr: zeros); the later frames read the one before them in x.
+-    template <typename F>
+-    static ggml_tensor* run_frames(GGMLRunnerContext* ctx, ggml_tensor* x, ggml_tensor* past, int64_t band, int halo, F&& fn) {
+-        std::vector<ggml_tensor*> outs;
+-        for (int64_t t = 0; t < x->ne[3]; t++) {
+-            outs.push_back(run(ctx, {ggml_ext_slice(ctx, x, 3, t, t + 1, false), t ? ggml_ext_slice(ctx, x, 3, t - 1, t, false) : past}, band, halo, 1, fn));
+-        }
+-        return ggml_ext_vec_concat(ctx, outs, 3);
+-    }
+-};
+-
+ class TinyVideoDecoder : public UnaryBlock {
+     int z_channels               = 4;
+     int out_channels             = 3;
+@@ -547,11 +655,12 @@ class TinyVideoDecoder : public UnaryBlock {
+     int channels[num_layers + 1] = {256, 128, 64, 64};
+     int patch_size               = 1;
+     bool is_wide                 = false;
++    bool metal_anima_bands       = false;
+ 
+ public:
+     int t_upscale = 1;
+-    TinyVideoDecoder(int z_channels = 4, int patch_size = 1, std::vector<bool> time_upscale = {false, true, true}, bool is_wide = false)
+-        : z_channels(z_channels), patch_size(patch_size), is_wide(is_wide) {
++    TinyVideoDecoder(int z_channels = 4, int patch_size = 1, std::vector<bool> time_upscale = {false, true, true}, bool is_wide = false, bool metal_anima_bands = false)
++        : z_channels(z_channels), patch_size(patch_size), is_wide(is_wide), metal_anima_bands(metal_anima_bands) {
+         t_upscale = 1;
+         if (is_wide) {
+             channels[0] = 1024;
+@@ -585,6 +694,11 @@ public:
+     }
+ 
+     ggml_tensor* forward(GGMLRunnerContext* ctx, ggml_tensor* z) override {
++        // Experimental Metal banding is restricted to ordinary Anima image decoding.
++        const bool metal_allowed = metal_anima_bands && !is_wide && z->ne[3] == 1 &&
++                                   !ctx->circular_x_enabled && !ctx->conv2d_direct_enabled &&
++                                   z->ne[0] > 0 && z->ne[1] > 0 &&
++                                   z->ne[0] <= 228 && z->ne[1] <= 228 && z->ne[0] * z->ne[1] <= 156 * 228;
+         auto first_conv = std::dynamic_pointer_cast<Conv2d>(blocks["1"]);
+ 
+         // Clamp()
+@@ -630,7 +744,7 @@ public:
+                     }
+                     return std::dynamic_pointer_cast<MemBlock>(block)->forward(ctx, in[0], in[1]);
+                 };
+-                if (TAEBands::enabled(ctx)) {
++                if (TAEBands::enabled(ctx, metal_allowed)) {
+                     ggml_tensor* past = nullptr;
+                     if (first > h_first) {
+                         past    = ggml_ext_slice(ctx, h, 3, first - h_first - 1, first - h_first, false);
+@@ -638,7 +752,7 @@ public:
+                         h_first = first;
+                     }
+                     const int64_t cost = 9 * 2 * h->ne[2] * h->ne[0] * 2;  // F16 im2col of x and past, 3x3
+-                    h                  = TAEBands::run_frames(ctx, h, past, TAEBands::rows(ctx, cost, 3), 3, forward_block);
++                    h                  = TAEBands::run_frames(ctx, h, past, TAEBands::rows(ctx, cost, 3, metal_allowed), 3, forward_block);
+                     continue;
+                 }
+                 ggml_tensor* mem;
+@@ -661,7 +775,7 @@ public:
+             const int skip  = grow_skip[i];
+             // the last stage goes on to the picture in the same bands: 2 output rows of reach, 1 input row
+             const int64_t cost = 9 * h->ne[2] * (2 * h->ne[0]) * 2 * std::max<int64_t>(1, h->ne[3] * grow->get_stride() - skip) * 2;
+-            h                  = TAEBands::run(ctx, {h}, TAEBands::rows(ctx, cost, 1), 1, 2, [&](const std::vector<ggml_tensor*>& in) {
++            h                  = TAEBands::run(ctx, {h}, TAEBands::rows(ctx, cost, 1, metal_allowed), 1, 2, [&](const std::vector<ggml_tensor*>& in) {
+                 auto y = ggml_upscale(ctx->ggml_ctx, in[0], 2, GGML_SCALE_MODE_NEAREST);
+                 y      = drop_frames(grow->forward(ctx, y), skip);
+                 y      = conv->forward(ctx, y);
+@@ -712,7 +826,7 @@ public:
+             patch          = 2;
+             time_downscale = {true, true, false};
+         }
+-        blocks["decoder"] = std::shared_ptr<GGMLBlock>(new TinyVideoDecoder(z_channels, patch, time_upscale, is_wide));
++        blocks["decoder"] = std::shared_ptr<GGMLBlock>(new TinyVideoDecoder(z_channels, patch, time_upscale, is_wide, version == VERSION_ANIMA));
+         if (!decode_only) {
+             blocks["encoder"] = std::shared_ptr<GGMLBlock>(new TinyVideoEncoder(z_channels, patch, time_downscale));
+         }
+@@ -841,14 +955,23 @@ public:
+         if (num_frames == 1 && sd_ggml_has_conv_block() && sd_backend_is_cpu(ctx->backend)) {
+             x = encoder->forward_picture(ctx, x);
+         } else {
+-            if (num_frames % encoder->t_downscale) {
+-                // pad to multiple of encoder->t_downscale at the end
+-                auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
+-                for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
+-                    x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
++            ggml_tensor* encoded = nullptr;
++            if (version == VERSION_ANIMA && !is_wide && num_frames == 1) {
++                encoded = encoder->try_forward_image_stem_once(ctx, x);
++            }
++            if (!encoded) {
++                if (num_frames % encoder->t_downscale) {
++                    // pad to multiple of encoder->t_downscale at the end
++                    auto last_frame = ggml_view_4d(ctx->ggml_ctx, x, x->ne[0], x->ne[1], x->ne[2], 1, x->nb[1], x->nb[2], x->nb[3], (num_frames - 1) * x->nb[3]);
++                    for (int i = 0; i < encoder->t_downscale - num_frames % encoder->t_downscale; i++) {
++                        x = ggml_concat(ctx->ggml_ctx, x, last_frame, 3);
++                    }
+                 }
++                encoded = version == VERSION_ANIMA && !is_wide && num_frames == 1
++                              ? encoder->forward_image_banded(ctx, x)
++                              : encoder->forward(ctx, x);
+             }
+-            x = encoder->forward(ctx, x);
++            x = encoded;
+         }
+         if (sd_version_is_wan(version) || sd_version_is_hunyuan_video(version) || sd_version_is_ltxav(version)) {
+             // (W, H, C, T) -> (W, H, T, C)
+@@ -1045,10 +1168,13 @@ struct TinyVideoAutoEncoder : public VAE {
+     }
+ 
+     ggml_cgraph* build_graph(const sd::Tensor<float>& z_tensor, bool decode_graph) {
+-        ggml_cgraph* gf  = decode_graph && (is_wide || TAEBands::budget() > 0) ? ggml_new_graph_custom(compute_ctx, 32768, false)
+-                                                                               : ggml_new_graph(compute_ctx);
++        auto runner_ctx = get_context();
++        const char* encoder_flag = std::getenv("ANIMA_METAL_TAE_ENCODE_BANDS");
++        const bool encoder_bands = !decode_graph && version == VERSION_ANIMA &&
++                                   encoder_flag && std::string(encoder_flag) == "1" && sd_backend_is(runner_ctx.backend, "MTL");
++        ggml_cgraph* gf = (decode_graph && (is_wide || TAEBands::budget() > 0)) || encoder_bands
++                            ? ggml_new_graph_custom(compute_ctx, 32768, false) : ggml_new_graph(compute_ctx);
+         ggml_tensor* z   = make_input(z_tensor);
+-        auto runner_ctx  = get_context();
+         ggml_tensor* out = decode_graph ? taehv.decode(&runner_ctx, z) : taehv.encode(&runner_ctx, z);
+         ggml_build_forward_expand(gf, out);
+         return gf;
+diff --git a/src/model_loader.cpp b/src/model_loader.cpp
+index 507c879..9b2ad45 100644
+--- a/src/model_loader.cpp
++++ b/src/model_loader.cpp
+@@ -15,6 +15,9 @@
+ #include <thread>
+ #include <unordered_map>
+ #include <vector>
++#ifdef __APPLE__
++#include <unistd.h>
++#endif
+ 
+ #include "core/file_access.h"
+ #include "core/util.h"
+@@ -1010,6 +1013,7 @@ std::vector<MmapTensorStore> ModelLoader::mmap_tensors(std::map<std::string, ggm
+     std::vector<MmapTensorStore> result;
+     uint64_t mapped_bytes = 0;
+     size_t mapped_tensors = 0;
++    size_t mapped_files = 0;
+ 
+     LOG_VERBOSE("memory-mapping tensors...");
+ 
+@@ -1019,6 +1023,114 @@ std::vector<MmapTensorStore> ModelLoader::mmap_tensors(std::map<std::string, ggm
+         if (!fdata.mmbuffer)
+             continue;
+ 
++#ifdef __APPLE__
++        // On ordinary Anima Metal requests, map just the page ranges used by this
++        // preparation. Do not hold a strong reference at the loader: parameter
++        // storage blocks own these buffers and may release them after use.
++        const char* phase_flag = std::getenv("ANIMA_METAL_PHASE_MMAP");
++        auto reg = device ? ggml_backend_dev_backend_reg(device) : nullptr;
++        const bool phase_mmap = phase_flag && std::string(phase_flag) == "1" &&
++                                !writable_mmap && reg && std::string(ggml_backend_reg_name(reg)) == "MTL" &&
++                                version_ == VERSION_ANIMA && std::filesystem::path(fdata.path).extension() == ".gguf" &&
++                                fdata.device_mmbuffers.empty() &&
++                                std::any_of(fdata.tensors.begin(), fdata.tensors.end(), [](const auto& t) {
++                                    return t.name.find("llm_adapter") != std::string::npos;
++                                }) &&
++                                std::any_of(fdata.tensors.begin(), fdata.tensors.end(), [](const auto& t) {
++                                    return t.name.find("adaln_modulation") != std::string::npos;
++                                });
++        if (phase_mmap) {
++            struct Entry {
++                ggml_tensor* tensor;
++                size_t begin;
++                size_t bytes;
++            };
++            struct Range {
++                size_t begin, end, max_tensor;
++                std::vector<Entry> entries;
++            };
++            std::vector<Entry> entries;
++            const size_t file_size = fdata.mmapped->size();
++            const size_t page = static_cast<size_t>(sysconf(_SC_PAGESIZE));
++            for (const auto& ts : fdata.tensors) {
++                bool ignored = false;
++                for (const auto& prefix : ignore_tensors)
++                    if (starts_with(ts.name, prefix)) { ignored = true; break; }
++                if (ignored) continue;
++                auto it = tensors.find(ts.name);
++                if (it == tensors.end() || !it->second) continue;
++                auto* dst = it->second;
++                if (ts.is_f64 || ts.is_i64 || ts.is_f8_e4m3 || ts.is_f8_e5m2 || ts.type != dst->type ||
++                    ts.ne[0] != dst->ne[0] || ts.ne[1] != dst->ne[1] ||
++                    ts.ne[2] != dst->ne[2] || ts.ne[3] != dst->ne[3] ||
++                    ts.nbytes() <= 0 || static_cast<size_t>(ts.nbytes()) != ggml_nbytes(dst) ||
++                    ts.offset > file_size || static_cast<size_t>(ts.nbytes()) > file_size - ts.offset ||
++                    ts.offset % 32 != 0) continue;
++                entries.push_back({dst, static_cast<size_t>(ts.offset), static_cast<size_t>(ts.nbytes())});
++            }
++            std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.begin < b.begin; });
++            std::vector<Range> ranges;
++            if (page > 0 && page <= 65536) {
++                for (auto e : entries) {
++                    size_t begin = e.begin / page * page;
++                    size_t end_raw = e.begin + e.bytes;
++                    size_t end = end_raw + std::min(file_size - end_raw, (page - end_raw % page) % page);
++                    if (!ranges.empty() && begin <= ranges.back().end) {
++                        auto& r = ranges.back();
++                        r.end = std::max(r.end, end);
++                        r.max_tensor = std::max(r.max_tensor, e.bytes);
++                        r.entries.push_back(e);
++                    } else {
++                        ranges.push_back({begin, end, e.bytes, {e}});
++                    }
++                }
++            }
++            // Avoid an explosion of tiny Metal buffers on unfamiliar model layouts.
++            if (!entries.empty() && !ranges.empty() && ranges.size() <= 96) {
++                std::vector<std::shared_ptr<struct ggml_backend_buffer>> buffers;
++                size_t mapped_span = 0;
++                bool ok = true;
++                for (const auto& r : ranges) {
++                    auto* expected_base = fdata.mmapped->writable_data() + r.begin;
++                    auto* raw = sd_backend_dev_buffer_from_host_ptr(device, expected_base, r.end - r.begin, r.max_tensor);
++                    if (!raw) { ok = false; break; }
++                    buffers.emplace_back(raw, ggml_backend_buffer_free);
++                    const size_t align = ggml_backend_buffer_get_alignment(raw);
++                    if (ggml_backend_buffer_get_base(raw) != expected_base ||
++                        std::any_of(r.entries.begin(), r.entries.end(), [&](const Entry& e) {
++                            return align > 1 && reinterpret_cast<uintptr_t>(fdata.mmapped->data() + e.begin) % align != 0;
++                        })) { ok = false; break; }
++                    mapped_span += r.end - r.begin;
++                }
++                if (ok) {
++                    fdata.phase_mmbuffers.erase(std::remove_if(fdata.phase_mmbuffers.begin(), fdata.phase_mmbuffers.end(),
++                        [](const auto& weak) { return weak.expired(); }), fdata.phase_mmbuffers.end());
++                    for (size_t i = 0; i < ranges.size(); ++i) {
++                        for (auto e : ranges[i].entries) {
++                            e.tensor->buffer = buffers[i].get();
++                            e.tensor->data = fdata.mmapped->writable_data() + e.begin;
++                            mapped_bytes += e.bytes;
++                            ++mapped_tensors;
++                        }
++                        fdata.phase_mmbuffers.push_back(buffers[i]);
++                        result.push_back({fdata.mmapped, buffers[i]});
++                    }
++                    ++mapped_files;
++                    size_t free = 0, total = 0;
++                    ggml_backend_dev_memory(device, &free, &total);
++                    LOG_INFO("Anima Metal phase mmap: %zu ranges, %.2f MiB mapped, device used %.2f MiB",
++                             ranges.size(), mapped_span / 1048576.0, (total - std::min(free, total)) / 1048576.0);
++                    continue;
++                }
++                LOG_WARN("Anima Metal phase mmap failed, copying this group's weights instead");
++            }
++            // The caller allocates and reads any unbound tensors through its
++            // ordinary path, including ineligible tensors or failed ranges.
++            // Never add a whole-file mapping while another phase is mapped.
++            continue;
++        }
++#endif
++
+         // Wrapped on first use: a device buffer makes the whole file resident on that device.
+         std::shared_ptr<struct ggml_backend_buffer> file_buffer = device == nullptr ? fdata.mmbuffer : nullptr;
+         bool file_unmappable                                    = false;
+@@ -1105,6 +1217,15 @@ std::vector<MmapTensorStore> ModelLoader::mmap_tensors(std::map<std::string, ggm
+                 break;
+             }
+             uint8_t* mmap_data = static_cast<uint8_t*>(ggml_backend_buffer_get_base(buf_mmap));
++            // GPU kernels can rely on backend buffer alignment. Safetensors
++            // permits unaligned tensor offsets; copy those tensors through the
++            // normal loading path rather than aliasing the mapped file.
++            if (device != nullptr) {
++                const size_t alignment = ggml_backend_buffer_get_alignment(buf_mmap);
++                if (alignment > 1 && reinterpret_cast<uintptr_t>(mmap_data + tensor_offset) % alignment != 0) {
++                    continue;
++                }
++            }
+             dst_tensor->buffer = buf_mmap;
+             dst_tensor->data   = mmap_data + tensor_offset;
+ 
+@@ -1114,6 +1235,7 @@ std::vector<MmapTensorStore> ModelLoader::mmap_tensors(std::map<std::string, ggm
+ 
+         if (file_mapped_bytes > 0) {
+             mapped_tensors += file_mapped_tensors;
++            ++mapped_files;
+             mapped_bytes += file_mapped_bytes;
+             result.push_back({fdata.mmapped, file_buffer});
+         }
+@@ -1124,7 +1246,7 @@ std::vector<MmapTensorStore> ModelLoader::mmap_tensors(std::map<std::string, ggm
+ 
+     LOG_INFO("memory-mapped %zu tensors in %zu files (%.2f MB), taking %.2fs",
+              mapped_tensors,
+-             result.size(),
++             mapped_files,
+              mapped_bytes / (1024.0 * 1024.0),
+              duration_ms / 1000.0);
+ 
+@@ -1143,6 +1265,8 @@ std::vector<ggml_backend_buffer_t> ModelLoader::get_device_mmap_buffers() const
+ 
+ static bool file_has_mmap_buffer(const ModelFileData& file, ggml_backend_buffer_t buffer) {
+     return buffer && (buffer == file.mmbuffer.get() ||
++                      std::any_of(file.phase_mmbuffers.begin(), file.phase_mmbuffers.end(),
++                                  [buffer](const auto& entry) { return entry.lock().get() == buffer; }) ||
+                       std::any_of(file.device_mmbuffers.begin(), file.device_mmbuffers.end(),
+                                   [buffer](const auto& entry) { return entry.second.get() == buffer; }));
+ }
+diff --git a/src/model_loader.h b/src/model_loader.h
+index 70a6e09..a608f33 100644
+--- a/src/model_loader.h
++++ b/src/model_loader.h
+@@ -30,6 +30,8 @@ struct ModelFileData {
+     std::shared_ptr<struct ggml_backend_buffer> mmbuffer;
+     // mmapped wrapped by devices that can use host memory in place (buffer_from_host_ptr)
+     std::map<ggml_backend_dev_t, std::shared_ptr<struct ggml_backend_buffer>> device_mmbuffers;
++    // Phase-scoped device mappings are owned only by their MmapTensorStore.
++    std::vector<std::weak_ptr<struct ggml_backend_buffer>> phase_mmbuffers;
+     bool is_zip;
+ };
+ 
+diff --git a/src/weights/residency.cpp b/src/weights/residency.cpp
+index 511efba..958e614 100644
+--- a/src/weights/residency.cpp
++++ b/src/weights/residency.cpp
+@@ -253,6 +253,41 @@ namespace sd::weights {
+         return true;
+     }
+ 
++    size_t Residency::release_anima_once(const std::vector<ggml_tensor*>& tensors, ggml_backend_t backend) {
++        if (!backend || !sd_backend_is(backend, "MTL")) return 0;
++        std::unordered_set<TensorState*> targets;
++        for (auto* tensor : tensors) {
++            const auto found = store_.tensor_index().find(tensor);
++            if (found == store_.tensor_index().end()) continue;
++            auto* state = found->second;
++            if (state && state->loaded() && state->compute_backend == backend && state->resource &&
++                !state->resource->has_loras_ && !state->resource->applying_loras_ &&
++                state->source_file == 0 && state->sources.size() == 1 &&
++                !state->staged() && state->pin_count() == 0 && !state->tensor->view_src)
++                targets.insert(state);
++        }
++        // Drop whole non-shared mapping blocks only. Never invalidate an
++        // unrelated weight or another graph's active lease.
++        std::unordered_set<TensorState*> release;
++        size_t bytes = 0;
++        for (const auto& block : store_.storage_blocks()) {
++            if (!block || block->buffer != nullptr || block->shared || block->mmap_tensor_stores.empty() || block->states.empty()) continue;
++            if (!std::all_of(block->states.begin(), block->states.end(),
++                             [&](auto* state) { return targets.count(state) != 0; })) continue;
++            const auto whole_file_buffers = block->states.front()->resource->model_loader_.get_device_mmap_buffers();
++            if (std::any_of(block->mmap_tensor_stores.begin(), block->mmap_tensor_stores.end(), [&](const auto& mapping) {
++                    return std::find(whole_file_buffers.begin(), whole_file_buffers.end(), mapping.mmbuffer.get()) != whole_file_buffers.end();
++                })) continue;
++            for (auto* state : block->states) release.insert(state);
++            for (const auto& mapping : block->mmap_tensor_stores)
++                bytes += ggml_backend_buffer_get_size(mapping.mmbuffer.get());
++        }
++        if (release.empty()) return 0;
++        ggml_backend_synchronize(backend);
++        if (!unregister(release, nullptr, true)) return 0;
++        return bytes;
++    }
++
+     size_t Residency::next_weight_use(const TensorState& state) const {
+         if (planned_next_use_.empty())
+             return 0;
+diff --git a/src/weights/residency.h b/src/weights/residency.h
+index d5126c5..b2f9c5b 100644
+--- a/src/weights/residency.h
++++ b/src/weights/residency.h
+@@ -118,6 +118,7 @@ namespace sd::weights {
+         AllocStatus prepare(const std::vector<ggml_tensor*>& tensors, bool prefetch_upload = false);
+         void release(const std::vector<ggml_tensor*>& tensors);
+         void evict_session_copies(const std::vector<ggml_tensor*>& tensors);
++        size_t release_anima_once(const std::vector<ggml_tensor*>& tensors, ggml_backend_t backend);
+         bool assign_compute_backend(const std::vector<ggml_tensor*>& tensors, ggml_backend_t compute_backend);
+         ggml_tensor* resolve_param_tensor(ggml_tensor* tensor) const;
+ 

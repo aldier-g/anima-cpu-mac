@@ -6,7 +6,7 @@ DEST="${ANIMA_HOME:-$HOME/anima}"
 CACHE="${ANIMA_BUILD_ROOT:-$HOME/Library/Caches/anima-cpu-macos}"
 CMAKE="${CMAKE_BIN:-cmake}"
 JOBS="${ANIMA_BUILD_JOBS:-2}"
-SD_COMMIT=c449be7456c99cf9799ea38de7a3931758d34505
+SD_COMMIT=38c71b9c8664349479c1d4187e51ae44b9a0d07d
 GGML_COMMIT=5db9ef67837ac4595b7d1470ef8070bf6c69b0f3
 WEBP_COMMIT=0c9546f7efc61eac7f79ae115c3f99c91c21c443
 SD_REPO="${ANIMA_SD_REPO:-https://github.com/sepiablue-ai/stable-diffusion.cpp.git}"
@@ -32,20 +32,16 @@ fetch "$WORK/src" "$SD_REPO" "$SD_COMMIT"
 fetch "$WORK/src/ggml" "$GGML_REPO" "$GGML_COMMIT"
 [[ "$(git -C "$WORK/src" ls-tree HEAD thirdparty/libwebp | awk '{print $3}')" == "$WEBP_COMMIT" ]] || fail "unexpected libwebp revision"
 fetch "$WORK/src/thirdparty/libwebp" "$WEBP_REPO" "$WEBP_COMMIT"
-for patch in anima_lowmem tae_skip_frames modulate_simd; do git -C "$WORK/src" apply "$ROOT/patches/$patch.patch"; done
 git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_attention.patch"
-for patch in snapref_cache tae_bands trim_text; do git -C "$WORK/src" apply "$ROOT/patches/$patch.patch"; done
 git -C "$WORK/src/ggml" apply "$ROOT/patches/ggml_cpu_opt.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-wide-mm.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-wide-tail.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-fa-q16.patch"
 git -C "$WORK/src/ggml" apply "$ROOT/patches/macos-metal-auto-profile.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-bands.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal-phase-mmap.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal-esrgan-bands.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-hires.patch"
-git -C "$WORK/src" apply "$ROOT/patches/macos-metal-tae-stem-once.patch"
+# The v1.6 engine already includes the common sd.cpp changes.
+# The fast ggml patch also supplies the ARM fallback stubs.
+git -C "$WORK/src/ggml" apply "$ROOT/patches/fast_ggml.patch"
+git -C "$WORK/src" apply "$ROOT/patches/macos-metal-v16.patch"
 "$CMAKE" -S "$WORK/src" -B "$WORK/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_OSX_ARCHITECTURES=arm64 -DSD_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON \
   -DSD_OPENSSL=OFF -DSD_SERVER_BUILD_FRONTEND=OFF -DSD_WEBP=ON -DSD_USE_SYSTEM_WEBP=OFF -DSD_WEBM=OFF \
@@ -58,11 +54,13 @@ for b in sd-cli sd-server; do cp "$WORK/build/bin/$b" "$NEW/$b"; done
 "$NEW/sd-server" --version >/dev/null 2>&1 || fail "sd-server failed to start"
 cp "$WORK/src/LICENSE" "$NEW/LICENSE"
 cp "$WORK/src/LICENSE-SnapRef" "$NEW/LICENSE-SnapRef"
+cp "$WORK/src/thirdparty/LICENSE.steppe.txt" "$NEW/LICENSE.steppe.txt"
+cp "$WORK/src/thirdparty/LICENSE.lffd.txt" "$NEW/LICENSE.lffd.txt"
 cp "$WORK/src/ggml/LICENSE" "$NEW/ggml-LICENSE"
 cp "$WORK/src/thirdparty/libwebp/COPYING" "$NEW/libwebp-COPYING"
 cp "$WORK/src/thirdparty/libwebp/PATENTS" "$NEW/libwebp-PATENTS"
 printf '%s\n' "$SD_COMMIT" > "$NEW/.source-revision"
-# v1.3 WebUI uses this marker to detect a newly installed engine.
+# WebUI uses this marker to detect the installed engine revision.
 printf 'mac-metal-%s-%s\n' "${SD_COMMIT:0:12}" "$(date +%Y%m%d%H%M%S)" > "$NEW/.sd-tag"
 # Swap only the built engines; never remove models or generated media. Keep a rollback copy.
 BACKUP=""
