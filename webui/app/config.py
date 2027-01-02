@@ -50,7 +50,9 @@ _CHOICES = {"decoder": ("tae", "vae"), "format": ("png", "webp", "jpeg"), "previ
 
 
 def version() -> str:
-    """The version of anima-cpu, kept in install.sh."""
+    """Report the platform-specific upstream engine baseline."""
+    if APPLE_SILICON:
+        return "1.3"  # The pinned Mac build is not the Linux v1.6 engine.
     try:
         m = re.search(r"^VERSION=(\S+)", (REPO / "install.sh").read_text(encoding="utf-8"), re.M)
         return m.group(1) if m else "?"

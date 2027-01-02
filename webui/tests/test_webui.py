@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import server  # noqa: E402  (also puts tools/ on the path)
 import convert_lora  # noqa: E402
-from app import meta, engine  # noqa: E402
+from app import meta, engine, config  # noqa: E402
 from app.jobs import FIELDS, expand, first_pass, normalize  # noqa: E402
 from app.timing import Timing, left  # noqa: E402
 
@@ -52,6 +52,14 @@ COMFY = ["diffusion_model.blocks.0.self_attn.q_proj.lora_A.weight", "diffusion_m
          "diffusion_model.blocks.0.self_attn.q_proj.alpha", "text_encoders.qwen3_06b.transformer.model.layers.3.mlp.up_proj.lora_A.weight"]
 SDCPP = ["diffusion_model.blocks.0.self_attn.q_proj.lora_down.weight", "diffusion_model.blocks.0.self_attn.q_proj.lora_up.weight",
          "diffusion_model.blocks.0.self_attn.q_proj.alpha", "text_encoders.llm.model.layers.3.mlp.up_proj.lora_down.weight"]
+
+
+class PlatformVersion(unittest.TestCase):
+    def test_linux_and_mac_baselines_are_distinct(self):
+        with patch.object(config, "APPLE_SILICON", False):
+            self.assertEqual(config.version(), "1.6")
+        with patch.object(config, "APPLE_SILICON", True):
+            self.assertEqual(config.version(), "1.3")
 
 
 class Folder(unittest.TestCase):

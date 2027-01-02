@@ -3,7 +3,7 @@
 This fork adds a native arm64 build of anima-cpu and the existing browser UI. The base is
 [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu), itself a fork of
 [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu). Thanks to both authors.
-The WebUI and Linux installer track the upstream v1.3 fork; the Mac engine is pinned to the tested v1.2 patch series plus the portable v1.3 loader improvement. The existing Linux installer and AVX-512 fast engine remain unchanged.
+The WebUI derives from the upstream v1.3 fork; the Mac engine is pinned to the tested v1.2 patch series plus the portable v1.3 loader improvement and custom Metal patches. The separate Linux installer now uses upstream v1.6 (anima-lowmem-9), which does not change the Mac engine, its tested optimization profile, or the Mac installer.
 
 ## Installation
 

@@ -18,7 +18,9 @@
 
 日本語 | [English](README.en.md)
 
-**バージョン: v1.3**（[変更履歴](#変更履歴)。モデルの Anima Turbo v1.1 とは別の番号）
+**エンジンのベース: Linux x86_64 は本家 v1.6、Apple Silicon / Metal は v1.3 系＋独自最適化**（モデルのバージョンとは別）
+
+Linux の CPU 版は `bash install.sh` で本家 v1.6 のエンジンに更新できます。Anima Turbo と Kirazuri Turbo を WebUI で選択でき、Kirazuri の変換・生成を Ryzen 9 7900X / WSL2 で確認しました。[導入・実測](docs/kirazuri.md)。本家 v1.5/1.5.1/1.6 の変更は [リリースノート](https://github.com/sepiablue-ai/anima-cpu/releases) を参照してください。Steppe 高速・高画質モードは Linux CLI のみで、Mac への移植は未実施です。
 
 > このリポジトリは [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu)（[sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) v1.3 に WebUI を追加したフォーク）の派生です。Apple Silicon対応とWebUIの改良を追加しています。以下には元フォークのCPU版の説明・実測も引き継いでいます → [本家との違い](#本家との違い)
 
