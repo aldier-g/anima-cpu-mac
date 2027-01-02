@@ -823,7 +823,7 @@ fn main() {{
             body = data
             kind = "png" if p["mask"] else c["format"]
             if kind == "png":
-                body = meta.png_with_text(data, {"parameters": meta.to_a1111(full, c["model"], version()),
+                body = meta.png_with_text(data, {"parameters": meta.to_a1111(full, c["model"], version(c.home)),
                                                  meta.OWN: json.dumps(kept, ensure_ascii=False)} if c["embed"] else {})
             path = folder / f"{now:%H%M%S}-{p['seed']}.{kind}"
             n = 1
