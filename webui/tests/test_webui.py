@@ -69,6 +69,27 @@ class PlatformVersion(unittest.TestCase):
             with patch.object(config, "APPLE_SILICON", True):
                 self.assertEqual(config.version(home), "1.3")
 
+    def test_mac_installed_revision(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            binary_dir = home / "bin-lowmem"
+            binary_dir.mkdir()
+            tag = binary_dir / ".sd-tag"
+            revision = binary_dir / ".source-revision"
+            new_revision = "38c71b9c8664349479c1d4187e51ae44b9a0d07d"
+            with patch.object(config, "APPLE_SILICON", True):
+                self.assertEqual(config.version(home), "1.3")
+                for value, expected in (("mac-metal-c449be7456c9-20261231120000", "1.3"),
+                                        ("anima-lowmem-9", "1.3"),
+                                        ("mac-metal-38c71b9c8664-20270102120000", "1.6")):
+                    tag.write_text(value + "\n", encoding="utf-8")
+                    self.assertEqual(config.version(home), expected)
+                revision.write_text("c449be7456c99cf9799ea38de7a3931758d34505", encoding="utf-8")
+                self.assertEqual(config.version(home), "1.3")
+                tag.unlink()
+                revision.write_text(new_revision, encoding="utf-8")
+                self.assertEqual(config.version(home), "1.6")
+
 
 class Folder(unittest.TestCase):
     def setUp(self):

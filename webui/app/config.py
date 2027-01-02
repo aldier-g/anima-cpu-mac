@@ -52,7 +52,17 @@ _CHOICES = {"decoder": ("tae", "vae"), "format": ("png", "webp", "jpeg"), "previ
 def version(home: Path) -> str:
     """Version of the installed engine baseline, not the version offered by install.sh."""
     if APPLE_SILICON:
-        return "1.3"  # The pinned Mac build is not the Linux v1.6 engine.
+        binary_dir = home / "bin-lowmem"
+        # Prefer the full source revision; use the native build tag when absent.
+        try:
+            revision = (binary_dir / ".source-revision").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            try:
+                tag = (binary_dir / ".sd-tag").read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                return "1.3"
+            return "1.6" if tag.startswith("mac-metal-38c71b9c8664-") else "1.3"
+        return "1.6" if revision == "38c71b9c8664349479c1d4187e51ae44b9a0d07d" else "1.3"
     try:
         tag = (home / "bin-lowmem" / ".sd-tag").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError):

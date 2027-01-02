@@ -3,7 +3,7 @@
 This fork adds a native arm64 build of anima-cpu and the existing browser UI. The base is
 [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu), itself a fork of
 [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu). Thanks to both authors.
-The WebUI derives from the upstream v1.3 fork; the Mac engine is pinned to the tested v1.2 patch series plus the portable v1.3 loader improvement and custom Metal patches. The separate Linux installer now uses upstream v1.6 (anima-lowmem-9), which does not change the Mac engine, its tested optimization profile, or the Mac installer.
+The WebUI derives from the upstream v1.3 fork. The current native build ports the existing Mac optimizations to the upstream v1.6 engine source (anima-lowmem-9). The Linux installer remains separate. Previously installed Mac binaries retain their old engine version until rebuilt.
 
 ## Installation
 
@@ -23,7 +23,9 @@ If CMake is not on PATH, set `CMAKE_BIN` to the executable. For a different data
 directory, set `ANIMA_HOME` for both installation and launch. Use
 `bash install-macos.sh --build-only` to rebuild without model downloads, or
 `--models-only` to verify/download just the models. `--snapref` downloads the optional
-reference adapter (CLI and localhost WebUI generation verified).
+reference adapter (CLI and localhost WebUI generation verified). The additional
+`--steppe` option downloads the pinned 39 MB Steppe model; otherwise it is not downloaded.
+Use the same `ANIMA_HOME` as the existing installation. Neither option replaces existing matching files or user settings.
 
 Stop the WebUI before reinstalling binaries. The installer verifies SHA-256 for every model, retains existing mismatching files rather than
 overwriting them, and preserves previous binaries during an engine upgrade. Model weights and
@@ -33,6 +35,89 @@ apply. The code retains the upstream license notices.
 The native build includes pinned libwebp (for WebUI thumbnails and WebP output) and excludes WebM and the C++ server's bundled frontend. PNG and WebP are available; the Python WebUI needs no third-party Python packages.
 On a fresh installation the Linux-specific resource monitor is disabled, CPU threads are set to
 four, and models unload when the queue becomes idle. Existing user setting files are preserved.
+
+## Optional Steppe CLI test
+
+After stopping generation and the WebUI, rebuild with `bash install-macos.sh --build-only`
+and download the model with `bash install-macos.sh --models-only --steppe`.
+Choose a new output filename and run from the model directory. The following
+profile flags reproduce the tested A18 Pro / 8 GiB configuration; other Apple
+Silicon configurations are not validated with these flags.
+
+```sh
+cd "${ANIMA_HOME:-$HOME/anima}"
+mkdir -p outputs
+ANIMA_METAL_FA_Q16=auto ANIMA_METAL_WIDE_MM_TAIL=auto \
+ANIMA_METAL_TAE_BANDS=1 ANIMA_METAL_TAE_ENCODE_BANDS=1 \
+ANIMA_METAL_WIDE_MM=1 ANIMA_METAL_PHASE_MMAP=1 \
+bin-lowmem/sd-cli --diffusion-model anima-q4.gguf \
+  --llm qwen3-q4.gguf --vae vae.safetensors --taesd taew.safetensors \
+  --backend MTL0 --mmap --attn-type flash --cfg-scale 1 --sampling-method euler \
+  --scheduler beta --steps 4 -t 3 -W 832 -H 1216 --fast --no-face-fix \
+  -s 42 -p "1girl, anime coloring, sitting at a cafe" -o outputs/steppe-test.png
+```
+
+At 832×1216 the four-step fast path without face fix was verified for both
+Anima Turbo v1.1 and Kirazuri Turbo on A18 Pro Metal. High-quality mode was
+smoke-tested for Kirazuri at this size: replace the size and fast flags with
+`-W 416 -H 608 --hires --hires-width 832 --hires-height 1216 --hires-upscaler steppe-wan21 --hires-upscalers-dir . --hires-sigmas 0.8,0.6,0.4,0.2,0.0`.
+The Steppe upscaler doubles the latent size; do not assume arbitrary
+upscale ratios or other dimensions are tested. The existing Metal TAE banding
+limits are unchanged (maximum side 1824 px, area up to 1248×1824 px, within
+its existing shape/backend gates); outside those gates the regular path can
+require more memory. Face fix, additional Steppe sizes, and other hardware
+remain unvalidated. Fast mode changes image details. Inspect the CLI output for the
+Steppe path rather than assuming it ran: if the optional model is missing, the
+engine may fall back to normal generation. No Steppe mode is added to the WebUI.
+The model is subject to the [original MIT license and model card](https://huggingface.co/TensorForger/Steppe-Wan2.1/tree/8dab912655c383d835647f488aaba4bec45aefe1).
+The build installs the upstream Steppe and LFFD third-party license notices.
+
+For rollback, stop the WebUI and generation, retain the failed `bin-lowmem`
+directory separately and restore the previous `bin-lowmem.backup.*` directory
+created by the build script. The WebUI reports the version from the installed
+binary directory markers, not just the checkout.
+
+## Mac v1.6 validation (Kirazuri / A18 Pro)
+
+The following are fresh CLI processes using the same locally prepared Kirazuri
+GGUF, same prompt/seed, Euler/beta, CFG 1, three threads, mmap/flash, TAE on
+Metal and the profile flags above. Normal generation uses 416×608 with four
+steps, then one full-size refinement step for 832×1216.
+
+| Mode (832×1216) | Wall time | Notes |
+|---|---:|---|
+| Previous Mac engine, normal | 36.68 s | One trial |
+| v1.6 Mac engine, normal | 35.95 s | Mean of 35.67, 35.45, 36.72 s |
+| v1.6 Mac engine, Steppe fast | 19.59 s | Mean of 19.78, 18.23, 20.77 s |
+| v1.6 Mac engine, Steppe high quality | 90.01 s | One trial; four full-size refinement steps |
+
+The old and new normal PNG pixels are identical at 512×512 and 832×1216 in
+the matched test. Each of the three new normal and fast repetitions is
+pixel-identical within its own mode, but fast and normal are not identical
+to one another. Fast reduces wall time by 45.5% versus new normal in this
+example, with simplified image details. No statistically conclusive old/new
+normal speed improvement is claimed. Anima Turbo v1.1 Steppe fast completed
+at 832×1216 in 17.96 s (one trial).
+
+The engine logs the normal Metal TAE work buffer as 391.57 MB in the old
+build and 364.56 MB in the new build (engine log units); the new Steppe
+upscaler uses a separate 160.42 MB Metal work buffer. Process physical
+footprint samples in the three new normal trials ranged 171.72–201.77 MiB,
+versus 215.05–233.64 MiB in fast mode. These are OS process charges, not
+total unified memory, and do not prove a reduction in peak system RAM.
+
+Matched old/new normal-path checks (512×512 unless noted) also produced
+pixel-identical outputs for SnapRef initial and repeated reference (canonical
+cache file SHA-256 identical), character LoRA, img2img, and 4× RealESRGAN
+(to 2048×2048). The isolated WebUI generated two consecutive Kirazuri jobs
+using the same server process and switched to Anima only at idle; all three
+PNGs recorded the installed v1.6 engine baseline. Busy model switching was
+rejected. The optional installer verified all four existing pinned model
+files and Steppe in the isolated data directory; no production files were
+changed by the tests. These checks cover the tested paths, not every model,
+resolution, LoRA or failure mode. The upstream active-reference cache failure
+guard ([PR #14](https://github.com/sepiablue-ai/anima-cpu/pull/14)) is not
+included in this engine port; cache error recovery is a separate change.
 
 ## Memory and process safety
 
@@ -85,8 +170,10 @@ to the public Internet or share the token. The address above is an example, not 
 ## What changed
 
 - Stable-diffusion.cpp built natively as arm64 with Metal. Pinned engine commit
-  `c449be7456c99cf9799ea38de7a3931758d34505` and ggml
-  `5db9ef67837ac4595b7d1470ef8070bf6c69b0f3`, with the eight original patches.
+  `38c71b9c8664349479c1d4187e51ae44b9a0d07d` and ggml
+  `5db9ef67837ac4595b7d1470ef8070bf6c69b0f3`. The common engine patches are already
+  upstream; the native build applies the combined Mac-specific engine patch and
+  seven ggml patches, including the ARM stubs from the fast ggml patch.
 - Safetensors offsets may not satisfy the GPU buffer's advertised alignment. The mmap loader
   now falls back to copying just those misaligned tensors into normally allocated buffers.
   This fixed corrupted TAE images on Metal while keeping the diffusion/text weights mapped.
