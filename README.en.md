@@ -20,7 +20,7 @@ Based on [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu) and [
 
 **Engine baselines: upstream v1.6 for Linux x86_64; v1.3-derived with custom optimizations for Apple Silicon / Metal** (not model versions).
 
-On Linux, `bash install.sh` updates the CPU engine to upstream v1.6. Anima Turbo and Kirazuri Turbo can be selected in the WebUI; Kirazuri conversion and generation were tested on Ryzen 9 7900X / WSL2. [Setup and measurements](docs/kirazuri.md). See the upstream [release notes](https://github.com/sepiablue-ai/anima-cpu/releases) for v1.5/1.5.1/1.6. Steppe fast and high-quality modes are available in the Linux CLI; the Mac port is not implemented yet.
+On Linux, `bash install.sh` updates the CPU engine to upstream v1.6. Anima Turbo and Kirazuri Turbo can be selected in the WebUI; Kirazuri conversion and generation were tested on Ryzen 9 7900X / WSL2. [Setup and measurements](docs/kirazuri.md). See the upstream [release notes](https://github.com/sepiablue-ai/anima-cpu/releases) for v1.5/1.5.1/1.6. Steppe is Linux CLI-only (fast mode tested here; the upstream high-quality mode has not been independently tested). The Mac port is not implemented yet.
 
 > This repository is a fork of [robustonian/anima-cpu](https://github.com/robustonian/anima-cpu), which added a WebUI to v1.3 of [sepiablue-ai/anima-cpu](https://github.com/sepiablue-ai/anima-cpu) ("the original" below). This fork adds Apple Silicon support and WebUI enhancements. The inherited CPU documentation and benchmarks are retained below → [What this fork adds](#what-this-fork-adds)
 
