@@ -114,6 +114,20 @@ class MetalEngine(Folder):
             cfg.values["model"] = "custom.gguf"
             self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
 
+    def test_kirazuri_profile_matches_reference_and_restarts_engine(self):
+        cfg = server.cfg.Config(self.dir)
+        e = engine.Engine(cfg, lambda: None)
+        with patch.object(engine, "APPLE_SILICON", True), patch.object(engine, "verified_metal_host", return_value=True), patch.dict(os.environ, {}, clear=True):
+            regular = e._key(None)
+            ref = e._key((1.0, "cs", .25))
+            cfg.values["model"] = server.cfg.KIRAZURI_TURBO_MODEL
+            other = e._key(None)
+            self.assertNotEqual(regular[0], other[0])
+            self.assertEqual(regular[1], other[1])
+            self.assertEqual(ref[1], e._key((1.0, "cs", .25))[1])
+            cfg.values["model"] = "unverified.gguf"
+            self.assertNotIn("ANIMA_METAL_WIDE_MM", dict(e._key(None)[1]))
+
     def test_metal_profile_other_hosts_are_opt_in(self):
         cfg = server.cfg.Config(self.dir)
         e = engine.Engine(cfg, lambda: None)
@@ -605,6 +619,47 @@ class Http(Folder):
             app.library.close()
             return out
         return asyncio.run(run())
+
+    def test_model_switch_rejects_busy_queue_and_missing_model(self):
+        from app.config import ANIMA_TURBO_MODEL, KIRAZURI_TURBO_MODEL
+        for name in (ANIMA_TURBO_MODEL, KIRAZURI_TURBO_MODEL):
+            with (self.dir / name).open("wb") as f: f.truncate(300_000_001)
+        (self.dir / "bin-lowmem").mkdir()
+        for name in ("bin-lowmem/sd-cli", "bin-lowmem/sd-server", "qwen3-q4.gguf", "vae.safetensors", "taew.safetensors"):
+            (self.dir / name).touch()
+        def post(path, value): return ("POST", path, {"X-Anima":"1"}, json.dumps(value).encode())
+        answers = self.talk(post("/api/settings", {"model":"missing.gguf"}),
+            post("/api/settings", {"model":KIRAZURI_TURBO_MODEL}),
+            post("/api/generate", {"params":{"prompt":"fixture","width":512,"height":512}}),
+            post("/api/settings", {"model":ANIMA_TURBO_MODEL}),
+            post("/api/queue", {"action":"clear"}),
+            post("/api/settings", {"model":ANIMA_TURBO_MODEL}))
+        self.assertEqual([x[0] for x in answers], [400,200,200,400,200,200])
+        self.assertEqual(json.loads(answers[-1][2])["settings"]["model"], ANIMA_TURBO_MODEL)
+
+    def test_model_switch_blocked_for_running_and_saving_jobs(self):
+        from app.config import KIRAZURI_TURBO_MODEL
+        with (self.dir / KIRAZURI_TURBO_MODEL).open("wb") as f: f.truncate(300_000_001)
+        make = server.App
+        for state in ("current", "saving"):
+            def active(*args, **kw):
+                app = make(*args, **kw)
+                if state == "current": app.queue.current = object()
+                else: app.queue.saving.add(object())
+                return app
+            with patch.object(server, "App", side_effect=active):
+                response = self.talk(("POST", "/api/settings", {"X-Anima":"1"}, json.dumps({"model": KIRAZURI_TURBO_MODEL}).encode()))
+            self.assertEqual(response[0][0], 400)
+
+    def test_recover_missing_selected_checkpoint(self):
+        from app.config import ANIMA_TURBO_MODEL, KIRAZURI_TURBO_MODEL
+        with (self.dir / ANIMA_TURBO_MODEL).open("wb") as f: f.truncate(300_000_001)
+        config = server.cfg.Config(self.dir)
+        server.cfg.write_json(config.data / "settings.json", {"model":KIRAZURI_TURBO_MODEL})
+        config = server.cfg.Config(self.dir)
+        self.assertIn(KIRAZURI_TURBO_MODEL, config.missing())
+        config.update({"model":ANIMA_TURBO_MODEL})
+        self.assertNotIn(KIRAZURI_TURBO_MODEL, config.missing())
 
     def test_page_and_files(self):
         (self.dir / "outputs").mkdir()

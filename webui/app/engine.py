@@ -21,7 +21,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from .config import APPLE_SILICON, Config
+from .config import APPLE_SILICON, Config, METAL_PROFILE_MODELS
 from . import darwin
 from .httpd import log
 
@@ -98,7 +98,7 @@ def verified_metal_host() -> bool:
 
 def metal_profile(snapref: bool, tiny_metal: bool, model: str) -> dict:
     """Resolve experimental flags at engine startup; explicit overrides win."""
-    if not APPLE_SILICON or model != "anima-q4.gguf":
+    if not APPLE_SILICON or model not in METAL_PROFILE_MODELS:
         return {}
     profile = os.environ.get("ANIMA_METAL_PROFILE")
     if not (profile == "auto" or (profile is None and verified_metal_host())):

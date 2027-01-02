@@ -8,6 +8,7 @@ import { words, toggleTag, hasTag } from './editor.js';
 import { loadTags, suggest, surprise } from './tags.js';
 import { pickLora, pickReference, pickInit, useLora } from './pickers.js';
 import { openViewer } from './viewer.js';
+import { modelLabel, modelOptions, canChooseModel } from './model-options.js';
 
 export const theme = signal(stored('theme') || 'auto');
 effect(() => { stored('theme', theme.v); if (theme.v === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = theme.v; });
@@ -60,7 +61,7 @@ export const openSettings = panel((which) => {
       line('threads', 'スレッド数', slider(s('threads'), { min: 0, max: cpu.threads, auto: [0, t('自動')] }), '0 で自動(このパソコンでは {n} 個)。論理コアすべてを使うと、かえって遅くなります'.replace('{n}', cpu.cores)),
       line('nice', '譲る度合い', slider(s('nice'), { min: 0, max: 19 }), '大きいほど、ほかのプログラムを優先します'),
       line('keep_alive', 'モデルを残す時間', select(s('keep_alive'), [[-1, t('自動(メモリに余裕があれば 10 分)')], [0, t('描き終わったらすぐ手放す')], [5, t('{n}分', { n: 5 })], [10, t('{n}分', { n: 10 })], [30, t('{n}分', { n: 30 })], [120, t('{n}分', { n: 120 })], [1440, t('ずっと')]]), '残しておくと、次の 1 枚がすぐ始まります'),
-      server.v.models.length > 1 ? line('model', 'モデル', select(s('model'), server.v.models.map((m) => [m, m]))) : row(t('モデル'), h('span.dim', settings.v.model)),
+      canChooseModel(server.v.models, settings.v.model) ? line('model', 'モデル', select(s('model'), modelOptions(server.v.models, settings.v.model, t("未インストール"))), '待ち列が空のときに切り替えられます') : row(t('モデル'), h('span.dim', modelLabel(settings.v.model))),
       line('decoder', '画像への変換', segmented(s('decoder'), [['tae', t('軽い')], ['vae', t('高画質')]]), cpu.platform === 'darwin' ? 'Mac では軽い変換を Metal で行います。高画質は CPU を使い、時間とメモリの負担が大きくなります。8 GB の Mac では軽い変換を推奨します' : '高画質は線がわずかにきれいになりますが、832×1216 ではメモリを約 8.5 GB 使い、時間も長くかかります(Ryzen AI Max+ 395 で約 13 秒増)'),
       line('tiling', '変換を分割する', toggle(s('tiling')), cpu.platform === 'darwin' ? '検証済みの軽い Metal 変換は画質維持のため自動分割しません。ほかの変換はメモリが足りないときに自動で分割します' : 'sd-cli の --vae-tiling。切っていても、メモリが足りないときは自動で分割します'),
       h('h4', t('sd-cli の環境変数と同じもの')),

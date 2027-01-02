@@ -41,9 +41,9 @@ class Memory(unittest.TestCase):
         with patch.object(darwin, "_snapshot", (-1., 0)), patch.object(darwin.subprocess, "check_output", side_effect=OSError):
             self.assertEqual(darwin.available_memory(), 0)
 
-    def tiled(self, decoder, w, h, *, init="", available=4 << 30, override=None, explicit=False, platform="darwin"):
+    def tiled(self, decoder, w, h, *, init="", available=4 << 30, override=None, explicit=False, platform="darwin", model="anima-q4.gguf"):
         p = jobs.normalize(dict(width=w, height=h, init=init))
-        q = SimpleNamespace(config={"tiling": explicit, "decoder": decoder, "model": "anima-q4.gguf"})
+        q = SimpleNamespace(config={"tiling": explicit, "decoder": decoder, "model": model})
         with patch.object(jobs.sys, "platform", platform), patch.object(jobs, "APPLE_SILICON", True), \
                 patch.object(engine, "APPLE_SILICON", True), patch.object(engine, "verified_metal_host", return_value=True), \
                 patch.dict(os.environ, override or {}, clear=True), patch.object(jobs, "mem_available", return_value=available):
@@ -61,6 +61,13 @@ class Memory(unittest.TestCase):
         self.assertFalse(self.tiled("tae", 1248, 1824, init="img", available=0))
         self.assertFalse(self.tiled("tae", 832, 1216, available=1 << 30))
         self.assertFalse(self.tiled("tae", 1248, 1824, init="img", available=1 << 30))
+
+    def test_kirazuri_banded_profile(self):
+        from app.config import KIRAZURI_TURBO_MODEL
+        self.assertFalse(self.tiled("tae", 512, 512, model=KIRAZURI_TURBO_MODEL, available=0))
+        self.assertFalse(self.tiled("tae", 832, 1216, model=KIRAZURI_TURBO_MODEL, available=0))
+        self.assertTrue(self.tiled("tae", 2048, 2048, model=KIRAZURI_TURBO_MODEL))
+        self.assertTrue(self.tiled("tae", 832, 1216, model="custom.gguf", available=0))
 
     def test_large_or_disabled_falls_back(self):
         self.assertTrue(self.tiled("tae", 2048, 2048))

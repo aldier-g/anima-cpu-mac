@@ -543,8 +543,13 @@ class App:
         async def _(req):
             changes = await req.json()
             before = dict(config.values)
+            if not isinstance(changes, dict):
+                raise ValueError("settings")
+            changing_model = "model" in changes and changes["model"] != before["model"]
+            if changing_model and (queue.current or queue.waiting or queue.saving):
+                raise ValueError("生成待ちの画像がある間はモデルを切り替えられません")
             config.update(changes)
-            if not queue.current and not queue.waiting and "keep_alive" in changes:
+            if not queue.current and not queue.waiting and (changing_model or "keep_alive" in changes):
                 app.engine.release()
             app.publish("settings", config.values)
             if before["library_dirs"] != config["library_dirs"]:
